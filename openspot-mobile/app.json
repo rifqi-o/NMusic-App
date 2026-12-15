@@ -1,16 +1,16 @@
 {
   "expo": {
-    "name": "OpenSpot",
-    "slug": "OpenSpot",
+    "name": "NMusic",
+    "slug": "NMusic",
     "version": "3.1.5",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": "openspot",
-    "userInterfaceStyle": "automatic",
+    "scheme": "nmusic",
+    "userInterfaceStyle": "dark",
     "newArchEnabled": false,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.devx.openspot",
+      "bundleIdentifier": "com.hanif.nmusic",
       "buildNumber": "37",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -25,18 +25,18 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#667eea"
+        "backgroundColor": "#000000"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.devx.openspot",
+      "package": "com.hanif.nmusic",
       "versionCode": 43,
       "foregroundService": {
         "type": "mediaPlayback",
         "notification": {
-          "title": "OpenSpot",
+          "title": "NMusic",
           "body": "Playing music in background",
           "icon": "./assets/images/icon.png",
-          "color": "#1DB954"
+          "color": "#8B5CF6"
         }
       },
       "permissions": [
@@ -66,7 +66,7 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#667eea"
+          "backgroundColor": "#000000"
         }
       ],
       [
@@ -79,7 +79,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
-          "color": "#1DB954",
+          "color": "#8B5CF6",
           "defaultChannel": "default"
         }
       ]

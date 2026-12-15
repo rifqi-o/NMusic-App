@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,10 @@ import {
   Alert,
   Animated,
   ActivityIndicator,
-  useWindowDimensions,
 } from 'react-native';
 import TrackPlayer, { Capability, Event, State, useProgress } from 'react-native-track-player';
 import { Image } from 'expo-image';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system';
@@ -22,8 +22,6 @@ import { Track } from '../types/music';
 import { MusicAPI } from '../lib/music-api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FullScreenPlayer } from './FullScreenPlayer';
-import { useLikedSongs } from '../hooks/useLikedSongs';
-import { useColorScheme } from '../hooks/useColorScheme';
 import { useTranslation } from 'react-i18next';
 
 interface PlayerProps {
@@ -45,29 +43,13 @@ export function Player({
   pendingAutoPlayRef: externalPendingAutoPlayRef,
   showToast,
 }: PlayerProps) {
-  const { width: windowWidth } = useWindowDimensions();
   const playerReadyRef = useRef(false);
   const [playerReady, setPlayerReady] = useState(false);
   const internalPendingAutoPlayRef = useRef(false);
   const pendingAutoPlayRef = externalPendingAutoPlayRef || internalPendingAutoPlayRef;
   const lastQueueSignatureRef = useRef<string | null>(null);
   const lastTrackIdRef = useRef<string | number | null>(null);
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme !== 'light';
-  const theme = useMemo(
-    () => ({
-      card: isDark ? '#181a1f' : '#fffaf2',
-      cardSubtle: isDark ? '#222733' : '#efe4d6',
-      textPrimary: isDark ? '#ffffff' : '#2d2219',
-      textSecondary: isDark ? '#b9c0d6' : '#7a6251',
-      icon: isDark ? '#ffffff' : '#2d2219',
-      accent: isDark ? '#1DB954' : '#167c3a',
-      progressBg: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(45,34,25,0.18)',
-      progressFill: isDark ? '#ffffff' : '#2d2219',
-      border: isDark ? '#2a2f3a' : '#e4d5c5',
-    }),
-    [isDark]
-  );
+
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1.0);
@@ -80,7 +62,6 @@ export function Player({
   const [downloadError, setDownloadError] = useState<string>('');
   const [shareMode, setShareMode] = useState(false);
 
-  const { isLiked, toggleLike } = useLikedSongs();
   const { t } = useTranslation();
   const rotationValue = useRef(new Animated.Value(0)).current;
   const rotationAnimationRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -95,7 +76,7 @@ export function Player({
   const internalChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastNextCallRef = useRef(0);
 
-  const suppressInternalChanges = useCallback((duration: number = 800) => {
+  const suppressInternalChanges = useCallback((dur: number = 800) => {
     isInternalChangeRef.current = true;
     if (internalChangeTimerRef.current) {
       clearTimeout(internalChangeTimerRef.current);
@@ -103,12 +84,11 @@ export function Player({
     internalChangeTimerRef.current = setTimeout(() => {
       isInternalChangeRef.current = false;
       internalChangeTimerRef.current = null;
-    }, duration);
+    }, dur);
   }, []);
 
   const { position: tpPosition, duration: tpDuration } = useProgress(250);
 
-  
   useEffect(() => {
     const setupPlayer = async () => {
       try {
@@ -120,7 +100,7 @@ export function Player({
               throw setupError;
             }
           }
-          
+
           await TrackPlayer.reset();
           await TrackPlayer.updateOptions({
             capabilities: [
@@ -149,41 +129,30 @@ export function Player({
     return () => {
       isMountedRef.current = false;
       currentTrackIdRef.current = null;
-      if (downloadTimeoutRef.current) {
-        clearTimeout(downloadTimeoutRef.current);
-      }
-      if (downloadAbortRef.current) {
-        downloadAbortRef.current.abort();
-      }
-      if (queueBuildAbortRef.current) {
-        queueBuildAbortRef.current.abort();
-      }
-      if (queueBuildDebounceRef.current) {
-        clearTimeout(queueBuildDebounceRef.current);
-      }
+      if (downloadTimeoutRef.current) clearTimeout(downloadTimeoutRef.current);
+      if (downloadAbortRef.current) downloadAbortRef.current.abort();
+      if (queueBuildAbortRef.current) queueBuildAbortRef.current.abort();
+      if (queueBuildDebounceRef.current) clearTimeout(queueBuildDebounceRef.current);
       stopRotation();
       TrackPlayer.stop().catch(() => {});
       TrackPlayer.reset().catch(() => {});
     };
   }, []);
 
-  
   useEffect(() => {
     TrackPlayer.setVolume(volume).catch(() => {});
   }, [volume]);
 
-  
   useEffect(() => {
     if (!isSeeking) {
       setPosition(tpPosition * 1000);
     }
-    setDuration(prev => {
+    setDuration((prev) => {
       const next = tpDuration * 1000;
       return prev !== next ? next : prev;
     });
   }, [tpPosition, tpDuration, isSeeking]);
 
-  
   useEffect(() => {
     if (!playerReady) return;
     suppressInternalChanges(800);
@@ -201,7 +170,6 @@ export function Player({
     };
   }, [isPlaying, playerReady, pendingAutoPlayRef, suppressInternalChanges]);
 
-  
   const startRotation = useCallback(() => {
     if (rotationAnimationRef.current) {
       rotationAnimationRef.current.stop();
@@ -233,10 +201,9 @@ export function Player({
     return () => stopRotation();
   }, [isPlaying, startRotation]);
 
-  
-  const resolveTrackUrl = async (t: Track): Promise<string> => {
+  const resolveTrackUrl = async (tItem: Track): Promise<string> => {
     try {
-      const offlineData = await AsyncStorage.getItem(`offline_${t.id}`);
+      const offlineData = await AsyncStorage.getItem(`offline_${tItem.id}`);
       if (offlineData) {
         const { fileUri } = JSON.parse(offlineData);
         if (fileUri) {
@@ -245,10 +212,9 @@ export function Player({
         }
       }
     } catch {}
-    return MusicAPI.getStreamUrl(t.id.toString(), t);
+    return MusicAPI.getStreamUrl(tItem.id.toString(), tItem);
   };
 
-  
   const musicQueueRef = useRef(musicQueue);
   useEffect(() => {
     musicQueueRef.current = musicQueue;
@@ -279,7 +245,6 @@ export function Player({
     }
   }, [pendingAutoPlayRef, onPlayingChange, suppressInternalChanges]);
 
-  
   useEffect(() => {
     const sub = TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
       if (isInternalChangeRef.current) return;
@@ -289,13 +254,9 @@ export function Player({
     return () => sub.remove();
   }, [handleNext, pendingAutoPlayRef]);
 
-  
   useEffect(() => {
     const sub = TrackPlayer.addEventListener(Event.PlaybackState, (event) => {
-      
       if (isInternalChangeRef.current) return;
-
-      
       if (event.state === State.Playing) {
         if (!isPlaying) onPlayingChange(true);
       } else if (event.state === State.Paused) {
@@ -304,7 +265,7 @@ export function Player({
     });
     return () => sub.remove();
   }, [isPlaying, onPlayingChange]);
-  
+
   useEffect(() => {
     const sub = TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, async (event) => {
       if (isInternalChangeRef.current) return;
@@ -317,7 +278,7 @@ export function Player({
         return;
       }
       const queueIndex = musicQueueRef.current.tracks.findIndex(
-        (t: Track) => t.id.toString() === activeTrack.id
+        (tItem: Track) => tItem.id.toString() === activeTrack.id
       );
       if (queueIndex >= 0 && musicQueueRef.current.setCurrentIndex) {
         musicQueueRef.current.setCurrentIndex(queueIndex);
@@ -326,7 +287,6 @@ export function Player({
     return () => sub.remove();
   }, []);
 
-  
   const syncTrackPlayerQueue = useCallback(async () => {
     if (!playerReady) {
       pendingAutoPlayRef.current = false;
@@ -341,9 +301,7 @@ export function Player({
       return;
     }
 
-    if (queueBuildDebounceRef.current) {
-      clearTimeout(queueBuildDebounceRef.current);
-    }
+    if (queueBuildDebounceRef.current) clearTimeout(queueBuildDebounceRef.current);
     if (queueBuildAbortRef.current) {
       queueBuildAbortRef.current.abort();
       queueBuildAbortRef.current = null;
@@ -358,12 +316,12 @@ export function Player({
 
       const queueTracks = musicQueue.tracks as Track[];
       const startIndex = musicQueue.currentIndex as number;
-      const orderHash = queueTracks.map(t => t.id).join(',');
-      const currentTrack = queueTracks[startIndex];
-      const signature = `${currentTrack?.id}|${queueTracks.length}|${startIndex}|${orderHash}`;
+      const orderHash = queueTracks.map((tItem) => tItem.id).join(',');
+      const activeT = queueTracks[startIndex];
+      const signature = `${activeT?.id}|${queueTracks.length}|${startIndex}|${orderHash}`;
       const isSameSignature = lastQueueSignatureRef.current === signature;
 
-      const currentTrackId = String(currentTrack?.id);
+      const currentTrackId = String(activeT?.id);
       if (lastTrackIdRef.current !== currentTrackId) {
         lastTrackIdRef.current = currentTrackId;
         lastQueueSignatureRef.current = null;
@@ -380,7 +338,7 @@ export function Player({
       }
 
       lastQueueSignatureRef.current = signature;
-      currentTrackIdRef.current = currentTrack?.id;
+      currentTrackIdRef.current = activeT?.id;
 
       const current = queueTracks[startIndex];
       if (!current) return;
@@ -388,7 +346,6 @@ export function Player({
       const shouldPlayNow = pendingAutoPlayRef.current || isPlaying;
       pendingAutoPlayRef.current = false;
 
-      
       suppressInternalChanges(1500);
 
       const activeTrack = await TrackPlayer.getActiveTrack();
@@ -396,9 +353,8 @@ export function Player({
 
       try {
         if (isSameTrack) {
-          
           const tpQueue = await TrackPlayer.getQueue();
-          const currentIndexInTp = tpQueue.findIndex(item => item.id === current.id.toString());
+          const currentIndexInTp = tpQueue.findIndex((item) => item.id === current.id.toString());
           if (currentIndexInTp !== -1) {
             for (let i = tpQueue.length - 1; i >= 0; i--) {
               if (i !== currentIndexInTp) {
@@ -419,10 +375,7 @@ export function Player({
             if (showToast) {
               showToast(t('player.stream_error_message'), 'error');
             } else {
-              Alert.alert(
-                t('player.stream_error_title'),
-                t('player.stream_error_message')
-              );
+              Alert.alert(t('player.stream_error_title'), t('player.stream_error_message'));
             }
             return;
           }
@@ -470,40 +423,42 @@ export function Player({
         try {
           for (let i = startIndex + 1; i < queueTracks.length; i++) {
             if (signal.aborted) break;
-            const t = queueTracks[i];
+            const tItem = queueTracks[i];
             try {
-              const url = await resolveTrackUrl(t);
+              const url = await resolveTrackUrl(tItem);
               await TrackPlayer.add([
                 {
-                  id: t.id.toString(),
+                  id: tItem.id.toString(),
                   url,
-                  title: t.title,
-                  artist: t.artist,
-                  artwork: MusicAPI.getOptimalImage(t.images),
-                  duration: t.duration ? Math.floor(t.duration / 1000) : undefined,
+                  title: tItem.title,
+                  artist: tItem.artist,
+                  artwork: MusicAPI.getOptimalImage(tItem.images),
+                  duration: tItem.duration ? Math.floor(tItem.duration / 1000) : undefined,
                 },
               ]);
             } catch {}
           }
           for (let i = startIndex - 1; i >= 0; i--) {
             if (signal.aborted) break;
-            const t = queueTracks[i];
+            const tItem = queueTracks[i];
             try {
-              const url = await resolveTrackUrl(t);
+              const url = await resolveTrackUrl(tItem);
               await TrackPlayer.add(
                 [
                   {
-                    id: t.id.toString(),
+                    id: tItem.id.toString(),
                     url,
-                    title: t.title,
-                    artist: t.artist,
-                    artwork: MusicAPI.getOptimalImage(t.images),
-                    duration: t.duration ? Math.floor(t.duration / 1000) : undefined,
+                    title: tItem.title,
+                    artist: tItem.artist,
+                    artwork: MusicAPI.getOptimalImage(tItem.images),
+                    duration: tItem.duration ? Math.floor(tItem.duration / 1000) : undefined,
                   },
                 ],
                 0
               );
-            } catch (e) {console.error(e)}
+            } catch (e) {
+              console.error(e);
+            }
           }
         } catch (error) {
           console.error('[Player] Queue build error (gen:', myGen, '):', error);
@@ -519,19 +474,15 @@ export function Player({
     }, 50);
   }, [playerReady, musicQueue?.tracks, musicQueue?.currentIndex, track, isPlaying, onPlayingChange, pendingAutoPlayRef, t]);
 
-  
   useEffect(() => {
     if (!playerReady) return;
     void syncTrackPlayerQueue();
   }, [playerReady, syncTrackPlayerQueue]);
 
-  
   const handlePlayPause = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      
       suppressInternalChanges(500);
-      
       if (isPlaying) {
         await TrackPlayer.pause();
         onPlayingChange(false);
@@ -559,15 +510,16 @@ export function Player({
     setVolume(value);
     await TrackPlayer.setVolume(isMuted ? 0 : value).catch(() => {});
   };
+
   const handleMute = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const newMutedState = !isMuted;
     setIsMuted(newMutedState);
     await TrackPlayer.setVolume(newMutedState ? 0 : volume).catch(() => {});
   };
+
   const handleShuffle = () => musicQueue.toggleShuffle();
 
-  
   const handleShare = async () => {
     if (!track) return;
     if (downloadStatus === 'downloading') return;
@@ -586,9 +538,7 @@ export function Player({
       setIsDownloadModalOpen(true);
     }
 
-    if (downloadAbortRef.current) {
-      downloadAbortRef.current.abort();
-    }
+    if (downloadAbortRef.current) downloadAbortRef.current.abort();
     downloadAbortRef.current = new AbortController();
 
     try {
@@ -628,9 +578,9 @@ export function Player({
         audioUrl,
         fileUri,
         { sessionType: FileSystem.FileSystemSessionType.BACKGROUND },
-        (downloadProgress) => {
+        (dp) => {
           if (isMountedRef.current && !signal.aborted) {
-            const progress = downloadProgress.totalBytesWritten / downloadProgress.totalBytesExpectedToWrite;
+            const progress = dp.totalBytesWritten / dp.totalBytesExpectedToWrite;
             setDownloadProgress(Math.round(progress * 100));
           }
         }
@@ -667,9 +617,7 @@ export function Player({
   };
 
   const handleCloseDownloadModal = () => {
-    if (downloadAbortRef.current) {
-      downloadAbortRef.current.abort();
-    }
+    if (downloadAbortRef.current) downloadAbortRef.current.abort();
     if (downloadTimeoutRef.current) {
       clearTimeout(downloadTimeoutRef.current);
       downloadTimeoutRef.current = null;
@@ -682,67 +630,92 @@ export function Player({
 
   if (!track) return null;
 
-  
+  const progressPct = duration > 0 ? Math.max(0, Math.min(100, (position / duration) * 100)) : 0;
+
   return (
     <>
-      <View style={styles.cardroot}>
-        <View style={[styles.cardContainer, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          <TouchableOpacity
-            style={styles.cardTouchable}
-            activeOpacity={0.85}
-            onPress={() => setIsFullScreenOpen(true)}
-          >
-            <Image
-              source={{ uri: MusicAPI.getOptimalImage(track.images) }}
-              style={styles.cardAlbumArt}
-              contentFit="cover"
-            />
-            <View style={styles.cardInfoArea}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]} numberOfLines={1}>
-                {track.title}
-              </Text>
-              <Text style={[styles.cardArtist, { color: theme.textSecondary }]} numberOfLines={1}>
-                {track.artist}
-              </Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.cardIconButton} onPress={() => toggleLike(track)} activeOpacity={0.7}>
-            <Ionicons
-              name={isLiked(track.id) ? 'heart' : 'heart-outline'}
-              size={24}
-              color={isLiked(track.id) ? theme.accent : theme.icon}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.cardIconButton} onPress={onQueueToggle} activeOpacity={0.7}>
-            <Ionicons name="list" size={24} color={theme.icon} />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.cardIconButton} onPress={handlePlayPause} activeOpacity={0.7}>
-            <Ionicons name={isPlaying ? 'pause' : 'play'} size={28} color={theme.icon} />
-          </TouchableOpacity>
+      {/* NMusic Floating Liquid Glass Pill Mini-Player */}
+      <View style={styles.pillContainer}>
+        <BlurView intensity={65} tint="dark" style={StyleSheet.absoluteFill} />
+        <View style={styles.pillGlassTint} />
+
+        {/* Bottom Progress Line */}
+        <View style={styles.bottomProgressTrack}>
+          <View style={[styles.bottomProgressFill, { width: `${progressPct}%` }]} />
         </View>
-        <View style={[styles.whiteProgressBarBg, { backgroundColor: theme.progressBg }]}>
-          <View
-            style={[
-              styles.whiteProgressBarFill,
-              {
-                backgroundColor: theme.progressFill,
-                width: duration > 0 ? `${(position / duration) * 100}%` : '0%',
-              },
-            ]}
+
+        <TouchableOpacity
+          style={styles.pillMainTouch}
+          activeOpacity={0.85}
+          onPress={() => setIsFullScreenOpen(true)}
+        >
+          <Image
+            source={{ uri: MusicAPI.getOptimalImage(track.images) }}
+            style={styles.pillArt}
+            contentFit="cover"
           />
+          <View style={styles.pillTextBox}>
+            <Text style={styles.pillTitle} numberOfLines={1}>
+              {track.title}
+            </Text>
+            <Text style={styles.pillArtist} numberOfLines={1}>
+              {track.artist}
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        <View style={styles.pillControls}>
+          <TouchableOpacity
+            onPress={handlePrevious}
+            hitSlop={6}
+            style={styles.pillSideBtn}
+          >
+            <Ionicons name="play-skip-back" size={16} color="#D1D5DB" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handlePlayPause}
+            activeOpacity={0.85}
+            style={[
+              styles.pillPlayBtn,
+              { borderRadius: isPlaying ? 13 : 20 },
+            ]}
+          >
+            <Ionicons
+              name={isPlaying ? 'pause' : 'play'}
+              size={17}
+              color="#FFFFFF"
+              style={!isPlaying ? { marginLeft: 2 } : undefined}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleNext}
+            hitSlop={6}
+            style={styles.pillSideBtn}
+          >
+            <Ionicons name="play-skip-forward" size={16} color="#D1D5DB" />
+          </TouchableOpacity>
         </View>
       </View>
 
-      {/* Download Modal */}
-      <Modal visible={isDownloadModalOpen} transparent animationType="fade" onRequestClose={handleCloseDownloadModal}>
+      {/* Download / Share Modal */}
+      <Modal
+        visible={isDownloadModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseDownloadModal}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.downloadModal}>
-            <LinearGradient colors={['#1a1a1a', '#2a2a2a']} style={styles.modalGradient}>
+            <LinearGradient colors={['#161622', '#1F1F2E']} style={styles.modalGradient}>
               <View style={styles.modalHeader}>
-                <Ionicons name="download" size={24} color="#1DB954" />
-                <Text style={styles.modalTitle}>{shareMode ? t('player.share') : t('components.download')}</Text>
+                <Ionicons name="download" size={22} color="#A78BFA" />
+                <Text style={styles.modalTitle}>
+                  {shareMode ? t('player.share') : t('components.download')}
+                </Text>
                 <TouchableOpacity style={styles.closeButton} onPress={handleCloseDownloadModal}>
-                  <Ionicons name="close" size={20} color="#888" />
+                  <Ionicons name="close" size={20} color="#9CA3AF" />
                 </TouchableOpacity>
               </View>
               <View style={styles.modalContent}>
@@ -767,9 +740,8 @@ export function Player({
                   )}
                   {downloadStatus === 'downloading' && (
                     <>
-                      <ActivityIndicator size="large" color="#1DB954" style={styles.spinner} />
+                      <ActivityIndicator size="large" color="#A78BFA" style={styles.spinner} />
                       <Text style={styles.statusText}>{t('components.downloading')}</Text>
-                      <Text style={styles.statusText}>{t('components.download_hint')}</Text>
                       <View style={styles.downloadProgressContainer}>
                         <View style={styles.downloadProgressBar}>
                           <View style={[styles.progressFillBar, { width: `${downloadProgress}%` }]} />
@@ -780,13 +752,13 @@ export function Player({
                   )}
                   {downloadStatus === 'success' && (
                     <>
-                      <Ionicons name="checkmark-circle" size={48} color="#1DB954" style={styles.successIcon} />
+                      <Ionicons name="checkmark-circle" size={44} color="#A78BFA" style={styles.successIcon} />
                       <Text style={styles.successText}>{t('components.download_complete')}</Text>
                     </>
                   )}
                   {downloadStatus === 'error' && (
                     <>
-                      <Ionicons name="alert-circle" size={48} color="#ff4444" style={styles.errorIcon} />
+                      <Ionicons name="alert-circle" size={44} color="#FB7185" style={styles.errorIcon} />
                       <Text style={styles.errorText}>{t('components.download_failed')}</Text>
                       <Text style={styles.errorSubtext}>{downloadError}</Text>
                       <TouchableOpacity
@@ -831,76 +803,100 @@ export function Player({
   );
 }
 
-
 const styles = StyleSheet.create({
-  cardContainer: {
-    width: '100%',
-    backgroundColor: '#1a2341',
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    marginBottom: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  cardTouchable: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  cardAlbumArt: {
-    width: 54,
-    height: 54,
-    borderRadius: 8,
-    marginRight: 14,
-    backgroundColor: '#222',
+  pillContainer: {
+    height: 56,
+    borderRadius: 999,
     overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 8,
+    paddingRight: 8,
     borderWidth: 1,
-    borderColor: '#222',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 10,
   },
-  cardInfoArea: {
+  pillGlassTint: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(18, 18, 28, 0.78)',
+  },
+  bottomProgressTrack: {
+    position: 'absolute',
+    bottom: 0,
+    left: 22,
+    right: 22,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    overflow: 'hidden',
+  },
+  bottomProgressFill: {
+    height: '100%',
+    backgroundColor: '#A78BFA',
+  },
+  pillMainTouch: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  pillArt: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#1F1F2E',
+  },
+  pillTextBox: {
+    flex: 1,
+    minWidth: 0,
+  },
+  pillTitle: {
+    color: '#F4F4F6',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  pillArtist: {
+    color: '#9CA3AF',
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  pillControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  pillSideBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  cardTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 2,
-  },
-  cardArtist: {
-    color: '#bfc8e6',
-    fontSize: 15,
-    fontWeight: '400',
-    marginBottom: 2,
-  },
-  cardIconButton: {
-    marginLeft: 12,
-    padding: 8,
-    borderRadius: 16,
+  pillPlayBtn: {
+    width: 38,
+    height: 38,
+    backgroundColor: '#8B5CF6',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    backgroundColor: 'rgba(0,0,0,0.75)',
   },
   downloadModal: {
     width: '85%',
     maxWidth: 360,
-    borderRadius: 10,
+    borderRadius: 20,
     overflow: 'hidden',
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   modalGradient: {
     padding: 20,
@@ -912,9 +908,9 @@ const styles = StyleSheet.create({
     marginBottom: 15,
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#fff',
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#F4F4F6',
     flex: 1,
     textAlign: 'center',
   },
@@ -930,31 +926,31 @@ const styles = StyleSheet.create({
     marginBottom: 15,
   },
   modalAlbumArt: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    marginRight: 10,
+    width: 56,
+    height: 56,
+    borderRadius: 14,
+    marginRight: 12,
   },
   trackDetails: {
     flex: 1,
   },
   trackTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#F4F4F6',
     marginBottom: 2,
   },
   trackArtist: {
-    fontSize: 14,
-    color: '#888',
+    fontSize: 13,
+    color: '#9CA3AF',
   },
   statusContainer: {
     alignItems: 'center',
     marginTop: 10,
   },
   statusText: {
-    fontSize: 16,
-    color: '#888',
+    fontSize: 14,
+    color: '#9CA3AF',
     marginBottom: 10,
   },
   spinner: {
@@ -962,130 +958,59 @@ const styles = StyleSheet.create({
   },
   downloadProgressContainer: {
     alignItems: 'center',
+    width: '100%',
   },
   downloadProgressBar: {
     width: '100%',
-    height: 8,
-    backgroundColor: '#333',
+    height: 6,
+    backgroundColor: '#2A2A3A',
     borderRadius: 4,
     overflow: 'hidden',
-    marginBottom: 5,
+    marginBottom: 6,
   },
   progressFillBar: {
     height: '100%',
-    backgroundColor: '#1DB954',
+    backgroundColor: '#A78BFA',
     borderRadius: 4,
   },
   progressText: {
-    fontSize: 14,
-    color: '#888',
+    fontSize: 13,
+    color: '#9CA3AF',
   },
   successIcon: {
     marginBottom: 10,
   },
   successText: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#1DB954',
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#A78BFA',
     marginBottom: 5,
-  },
-  successSubtext: {
-    fontSize: 14,
-    color: '#888',
-    textAlign: 'center',
   },
   errorIcon: {
     marginBottom: 10,
   },
   errorText: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#ff4444',
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FB7185',
     marginBottom: 5,
   },
   errorSubtext: {
-    fontSize: 14,
-    color: '#888',
+    fontSize: 13,
+    color: '#9CA3AF',
     textAlign: 'center',
     marginBottom: 15,
   },
   retryButton: {
-    backgroundColor: '#1DB954',
+    backgroundColor: '#8B5CF6',
     paddingVertical: 10,
     paddingHorizontal: 20,
-    borderRadius: 8,
+    borderRadius: 12,
   },
   retryButtonText: {
     color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 14,
+    fontWeight: '700',
     textAlign: 'center',
-  },
-  visualProgressBarContainer: {
-    width: '100%',
-    height: 5,
-    backgroundColor: 'transparent',
-    margin: 0,
-    padding: 0,
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
-  },
-  visualProgressBarBg: {
-    width: '100%',
-    height: 5,
-    backgroundColor: '#222',
-    borderRadius: 0,
-    overflow: 'hidden',
-    margin: 0,
-    padding: 0,
-  },
-  visualProgressBarFill: {
-    height: 10,
-    backgroundColor: '#1DB954',
-    borderRadius: 0,
-    margin: 0,
-    padding: 0,
-  },
-  songTitleContainer: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  songTitleText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: 'bold',
-    textAlign: 'center',
-    width: '100%',
-    letterSpacing: 0.2,
-  },
-  whiteProgressBarBg: {
-    marginHorizontal: 8,
-    height: 4,
-    backgroundColor: '#fff',
-    opacity: 0.18,
-    borderBottomLeftRadius: 16,
-    borderBottomRightRadius: 16,
-    overflow: 'hidden',
-    marginTop: -4,
-    marginBottom: 0,
-  },
-  whiteProgressBarFill: {
-    height: 4,
-    backgroundColor: '#fff',
-    opacity: 1,
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-  cardroot: {
-    width: '100%',
-    backgroundColor: 'transparent',
-    borderRadius: 16,
-    flexDirection: 'column',
   },
 });

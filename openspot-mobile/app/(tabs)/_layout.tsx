@@ -1,15 +1,24 @@
 import React, { useMemo, useState, createContext, useRef, useEffect } from 'react';
 import { Tabs, usePathname } from 'expo-router';
+import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { Player } from '@/components/Player';
 import { QueueDisplay } from '@/components/QueueDisplay';
 import { useMusicQueue } from '@/hooks/useMusicQueue';
-import { HapticTab } from '@/components/HapticTab';
-import { IconSymbol } from '@/components/ui/IconSymbol';
-import TabBarBackground from '@/components/ui/TabBarBackground';
-import { useColorScheme } from '@/hooks/useColorScheme';
 import { Track } from '@/types/music';
-import { View, Modal, Text, TouchableOpacity, StyleSheet, Linking, ScrollView, Platform } from 'react-native';
+import {
+  View,
+  Modal,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Linking,
+  ScrollView,
+  Platform,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
 import { MusicAPI } from '@/lib/music-api';
 import { useTranslation } from 'react-i18next';
 import { useConnectivity } from '@/hooks/useConnectivity';
@@ -32,7 +41,8 @@ interface UpdateConfig {
   ios: PlatformUpdateConfig;
 }
 
-const UPDATE_CONFIG_URL = 'https://raw.githubusercontent.com/BlackHatDevX/openspot-config/refs/heads/main/update-mobile.json';
+const UPDATE_CONFIG_URL =
+  'https://raw.githubusercontent.com/BlackHatDevX/openspot-config/refs/heads/main/update-mobile.json';
 
 interface MusicPlayerContextType {
   musicQueue: ReturnType<typeof useMusicQueue>;
@@ -56,9 +66,118 @@ export const MusicPlayerContext = createContext<MusicPlayerContextType>({
   setPendingAutoPlay: () => {},
 });
 
+function NavTabIcon({ routeName, color }: { routeName: string; color: string }) {
+  switch (routeName) {
+    case 'index':
+      return (
+        <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M3 10.5L12 3l9 7.5" />
+          <Path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5" />
+        </Svg>
+      );
+    case 'search':
+      return (
+        <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round">
+          <Circle cx="11" cy="11" r="7" />
+          <Line x1="20" y1="20" x2="16.2" y2="16.2" />
+        </Svg>
+      );
+    case 'library':
+      return (
+        <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M4 19.5V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v15" />
+          <Path d="M10 19.5V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v15" />
+          <Path d="M16 5.5l4 13.5" />
+        </Svg>
+      );
+    case 'downloads':
+      return (
+        <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M12 3v12" />
+          <Path d="M7.5 10.5L12 15l4.5-4.5" />
+          <Path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </Svg>
+      );
+    default:
+      return (
+        <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round">
+          <Circle cx="12" cy="12" r="3" />
+          <Path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </Svg>
+      );
+  }
+}
+
+const TAB_LABELS: Record<string, string> = {
+  index: 'Beranda',
+  search: 'Cari',
+  library: 'Koleksi',
+  downloads: 'Unduhan',
+  settings: 'Atur',
+};
+
+function NMusicFloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+  const insets = useSafeAreaInsets();
+  const visibleRoutes = state.routes.filter((route) => {
+    if (route.name.includes('media')) return false;
+    const opts = descriptors[route.key]?.options as { href?: string | null } | undefined;
+    return opts?.href !== null;
+  });
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.dockOuterWrapper,
+        { bottom: Math.max(insets.bottom, 10) },
+      ]}
+    >
+      <View style={styles.dockPill}>
+        <BlurView intensity={65} tint="dark" style={StyleSheet.absoluteFill} />
+        <View style={styles.dockGlassOverlay} />
+
+        <View style={styles.dockRow}>
+          {visibleRoutes.map((route) => {
+            const routeIndex = state.routes.findIndex((r) => r.key === route.key);
+            const isFocused = state.index === routeIndex;
+            const color = isFocused ? '#DDD6FE' : '#9CA3AF';
+            const label = TAB_LABELS[route.name] || route.name;
+
+            const onPress = () => {
+              Haptics.selectionAsync().catch(() => {});
+              const event = navigation.emit({
+                type: 'tabPress',
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!isFocused && !event.defaultPrevented) {
+                navigation.navigate(route.name, route.params);
+              }
+            };
+
+            return (
+              <TouchableOpacity
+                key={route.key}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={isFocused ? { selected: true } : {}}
+                onPress={onPress}
+                style={[styles.dockItem, isFocused && styles.dockItemActive]}
+              >
+                <NavTabIcon routeName={route.name} color={color} />
+                <Text style={[styles.dockLabel, { color }]} numberOfLines={1}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme !== 'light';
   const musicQueue = useMusicQueue();
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -69,18 +188,6 @@ export default function TabLayout() {
   const pathname = usePathname();
   const { isProviderDisabled } = useApiStatus();
   const { toastMessage, toastType, showToast } = useToast();
-
-  const isIOS = Platform.OS === 'ios';
-  const tabTheme = useMemo(
-    () => ({
-      background: isDark ? '#121212' : '#fffaf2',
-      border: isDark ? '#272727' : '#e4d5c5',
-      active: isDark ? (isIOS ? '#038434' : '#1DB954') : '#167c3a',
-      inactive: isDark ? (isIOS ? '#646464' : '#9a9a9a') : '#7a6251',
-      safeArea: isDark ? '#050505' : '#f5efe6',
-    }),
-    [isDark, isIOS]
-  );
 
   const [updateConfig, setUpdateConfig] = useState<UpdateConfig | null>(null);
   const [showForceUpdate, setShowForceUpdate] = useState(false);
@@ -99,7 +206,9 @@ export default function TabLayout() {
   };
 
   const platformUpdateConfig = updateConfig
-    ? (Platform.OS === 'ios' ? updateConfig.ios : updateConfig.android)
+    ? Platform.OS === 'ios'
+      ? updateConfig.ios
+      : updateConfig.android
     : null;
 
   useEffect(() => {
@@ -110,8 +219,8 @@ export default function TabLayout() {
         setUpdateConfig(data);
 
         const platformConfig = Platform.OS === 'ios' ? data.ios : data.android;
-
-        const isSupported = compareVersions(currentVersion, platformConfig.min_supported_version) >= 0;
+        const isSupported =
+          compareVersions(currentVersion, platformConfig.min_supported_version) >= 0;
         const hasUpdate = compareVersions(platformConfig.latest_version, currentVersion) > 0;
 
         if (!isSupported || (platformConfig.force_update && hasUpdate)) {
@@ -156,13 +265,11 @@ export default function TabLayout() {
 
     if (isSameTrack && isSameQueue) {
       pendingAutoPlayRef.current = !isPlaying;
-      setIsPlaying(prev => !prev);
+      setIsPlaying((prev) => !prev);
       return;
     }
 
-
     setIsPlaying(false);
-
     pendingAutoPlayRef.current = true;
 
     if (trackList && startIndex !== undefined) {
@@ -184,7 +291,7 @@ export default function TabLayout() {
 
     const isSameTrack = currentTrack?.id === track.id;
     if (isSameTrack) {
-      setIsPlaying(prev => !prev);
+      setIsPlaying((prev) => !prev);
       return;
     }
     setIsPlaying(false);
@@ -198,12 +305,14 @@ export default function TabLayout() {
   };
 
   const toggleQueue = () => {
-    setIsQueueOpen(prev => !prev);
+    setIsQueueOpen((prev) => !prev);
   };
 
   const closeQueue = () => {
     setIsQueueOpen(false);
   };
+
+  const dockBottom = Math.max(insets.bottom, 10);
 
   return (
     <MusicPlayerContext.Provider
@@ -218,66 +327,22 @@ export default function TabLayout() {
         setPendingAutoPlay,
       }}
     >
-      <SafeAreaView edges={['left', 'right']} style={{ flex: 1, backgroundColor: tabTheme.safeArea }}>
-        <View style={{ flex: 1, position: 'relative' }}>
+      <SafeAreaView edges={['left', 'right']} style={{ flex: 1, backgroundColor: '#000000' }}>
+        <View style={{ flex: 1, position: 'relative', backgroundColor: '#000000' }}>
           {isOffline && !pathname?.includes('/downloads') && <OfflineBanner />}
           <Tabs
+            tabBar={(props) => <NMusicFloatingTabBar {...props} />}
             screenOptions={{
-              tabBarActiveTintColor: tabTheme.active,
-              tabBarInactiveTintColor: tabTheme.inactive,
               headerShown: false,
-              tabBarButton: HapticTab,
-              tabBarBackground: TabBarBackground,
-              tabBarStyle: {
-                backgroundColor: tabTheme.background,
-                borderTopWidth: 1,
-                borderTopColor: tabTheme.border,
-                // height: insets.bottom,
-              },
-              tabBarLabelStyle: {
-                paddingBottom: 0,
-              },
+              sceneStyle: { backgroundColor: '#000000' },
             }}
           >
-            <Tabs.Screen
-              name="index"
-              options={{
-                title: t('tabs.home'),
-                tabBarIcon: ({ color }) => <IconSymbol size={28} name="house.fill" color={color} />,
-              }}
-            />
-            <Tabs.Screen
-              name="search"
-              options={{
-                title: t('tabs.search'),
-                tabBarIcon: ({ color }) => <IconSymbol size={28} name="magnifyingglass" color={color} />,
-              }}
-            />
-            <Tabs.Screen
-              name="library"
-              options={{
-                title: t('tabs.library'),
-                tabBarIcon: ({ color }) => <IconSymbol size={28} name="books.vertical.fill" color={color} />,
-              }}
-            />
-            <Tabs.Screen
-              name="downloads"
-              options={{
-                title: t('tabs.downloads'),
-                tabBarIcon: ({ color }) => <IconSymbol size={28} name="arrow.down.circle.fill" color={color} />,
-              }}
-            />
-            <Tabs.Screen
-              name="settings"
-              options={{
-                title: t('settings.settings'),
-                tabBarIcon: ({ color }) => <IconSymbol size={28} name="gearshape.fill" color={color} />,
-              }}
-            />
-            <Tabs.Screen
-              name="media/[type]/[id]"
-              options={{ href: null }}
-            />
+            <Tabs.Screen name="index" options={{ title: t('tabs.home') }} />
+            <Tabs.Screen name="search" options={{ title: t('tabs.search') }} />
+            <Tabs.Screen name="library" options={{ title: t('tabs.library') }} />
+            <Tabs.Screen name="downloads" options={{ title: t('tabs.downloads') }} />
+            <Tabs.Screen name="settings" options={{ title: t('settings.settings') }} />
+            <Tabs.Screen name="media/[type]/[id]" options={{ href: null }} />
           </Tabs>
 
           {isQueueOpen && (
@@ -292,11 +357,12 @@ export default function TabLayout() {
 
           {currentTrack && (
             <View
+              pointerEvents="box-none"
               style={{
                 position: 'absolute',
-                left: 0,
-                right: 0,
-                bottom: 50 + insets.bottom,
+                left: 12,
+                right: 12,
+                bottom: dockBottom + 66,
                 zIndex: 100,
               }}
             >
@@ -316,31 +382,46 @@ export default function TabLayout() {
         {/* Force Update Modal */}
         <Modal visible={showForceUpdate} transparent animationType="fade">
           <View style={styles.forceUpdateOverlay}>
-            <View style={[styles.forceUpdateCard, { backgroundColor: isDark ? '#121212' : '#fffaf2', borderColor: isDark ? '#272727' : '#e4d5c5' }]}>
-              <Ionicons name="warning" size={48} color="#ff4444" style={{ alignSelf: 'center', marginBottom: 12 }} />
-              <Text style={[styles.forceUpdateTitle, { color: isDark ? '#fff' : '#2d2219' }]}>
-                {platformUpdateConfig && compareVersions(currentVersion, platformUpdateConfig.min_supported_version) < 0
+            <View style={styles.forceUpdateCard}>
+              <Ionicons
+                name="warning"
+                size={48}
+                color="#FB7185"
+                style={{ alignSelf: 'center', marginBottom: 12 }}
+              />
+              <Text style={styles.forceUpdateTitle}>
+                {platformUpdateConfig &&
+                compareVersions(currentVersion, platformUpdateConfig.min_supported_version) < 0
                   ? 'Update Required'
                   : 'Update Available'}
               </Text>
-              <Text style={[styles.forceUpdateText, { color: isDark ? '#a9a9a9' : '#7a6251' }]}>
-                {platformUpdateConfig && compareVersions(currentVersion, platformUpdateConfig.min_supported_version) < 0
+              <Text style={styles.forceUpdateText}>
+                {platformUpdateConfig &&
+                compareVersions(currentVersion, platformUpdateConfig.min_supported_version) < 0
                   ? `Your version (v${currentVersion}) is no longer supported. Minimum required: v${platformUpdateConfig.min_supported_version}`
                   : `A new version (v${platformUpdateConfig?.latest_version}) is available. Please update to continue.`}
               </Text>
-              {platformUpdateConfig?.changelog && platformUpdateConfig.changelog[platformUpdateConfig.latest_version] && (
-                <ScrollView style={[styles.changelogBox, { backgroundColor: isDark ? '#1b1b1b' : '#efe4d6' }]}>
-                  <Text style={[styles.changelogTitle, { color: isDark ? '#fff' : '#2d2219' }]}>What&apos;s New:</Text>
-                  {platformUpdateConfig.changelog[platformUpdateConfig.latest_version].map((item, idx) => (
-                    <Text key={idx} style={[styles.changelogItem, { color: isDark ? '#a9a9a9' : '#7a6251' }]}>
-                      • {item}
-                    </Text>
-                  ))}
-                </ScrollView>
-              )}
+              {platformUpdateConfig?.changelog &&
+                platformUpdateConfig.changelog[platformUpdateConfig.latest_version] && (
+                  <ScrollView style={styles.changelogBox}>
+                    <Text style={styles.changelogTitle}>What&apos;s New:</Text>
+                    {platformUpdateConfig.changelog[platformUpdateConfig.latest_version].map(
+                      (item, idx) => (
+                        <Text key={idx} style={styles.changelogItem}>
+                          - {item}
+                        </Text>
+                      )
+                    )}
+                  </ScrollView>
+                )}
               <TouchableOpacity
-                style={[styles.updateButton, { backgroundColor: '#ff4444' }]}
-                onPress={() => Linking.openURL(platformUpdateConfig?.release_url || 'https://github.com/BlackHatDevX/openspot-music-app/releases')}
+                style={styles.updateButton}
+                onPress={() =>
+                  Linking.openURL(
+                    platformUpdateConfig?.release_url ||
+                      'https://github.com/BlackHatDevX/openspot-music-app/releases'
+                  )
+                }
               >
                 <Text style={styles.updateButtonText}>Update Now</Text>
               </TouchableOpacity>
@@ -349,8 +430,18 @@ export default function TabLayout() {
         </Modal>
 
         {toastMessage && (
-          <View style={[styles.toastContainer, { backgroundColor: toastType === 'error' ? '#ff4444' : '#1DB954' }]}>
-            <Ionicons name={toastType === 'error' ? 'alert-circle' : 'checkmark-circle'} size={20} color="#fff" style={styles.toastIcon} />
+          <View
+            style={[
+              styles.toastContainer,
+              { backgroundColor: toastType === 'error' ? '#E11D48' : '#7C3AED' },
+            ]}
+          >
+            <Ionicons
+              name={toastType === 'error' ? 'alert-circle' : 'checkmark-circle'}
+              size={20}
+              color="#fff"
+              style={styles.toastIcon}
+            />
             <Text style={styles.toastText}>{toastMessage}</Text>
           </View>
         )}
@@ -360,9 +451,56 @@ export default function TabLayout() {
 }
 
 const styles = StyleSheet.create({
+  dockOuterWrapper: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 90,
+  },
+  dockPill: {
+    height: 58,
+    borderRadius: 999,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  dockGlassOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(16, 16, 24, 0.76)',
+  },
+  dockRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    gap: 2,
+  },
+  dockItem: {
+    flex: 1,
+    height: 46,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  dockItemActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.24)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.35)',
+  },
+  dockLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
   forceUpdateOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    backgroundColor: 'rgba(0,0,0,0.85)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
@@ -370,19 +508,23 @@ const styles = StyleSheet.create({
   forceUpdateCard: {
     width: '90%',
     maxHeight: '70%',
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: '#12121A',
     padding: 24,
     alignItems: 'center',
   },
   forceUpdateTitle: {
     fontSize: 20,
     fontWeight: '800',
+    color: '#F4F4F6',
     marginBottom: 8,
     textAlign: 'center',
   },
   forceUpdateText: {
     fontSize: 14,
+    color: '#9CA3AF',
     textAlign: 'center',
     marginBottom: 16,
     lineHeight: 20,
@@ -390,23 +532,27 @@ const styles = StyleSheet.create({
   changelogBox: {
     width: '100%',
     maxHeight: 150,
-    borderRadius: 12,
+    borderRadius: 14,
+    backgroundColor: '#1A1A24',
     padding: 12,
     marginBottom: 16,
   },
   changelogTitle: {
     fontSize: 14,
     fontWeight: '700',
+    color: '#F4F4F6',
     marginBottom: 8,
   },
   changelogItem: {
     fontSize: 13,
+    color: '#9CA3AF',
     marginBottom: 4,
     lineHeight: 18,
   },
   updateButton: {
     width: '100%',
-    borderRadius: 12,
+    borderRadius: 14,
+    backgroundColor: '#8B5CF6',
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 48,
@@ -425,13 +571,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderRadius: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
-    zIndex: 100,
+    borderRadius: 16,
+    zIndex: 120,
   },
   toastIcon: {
     marginRight: 10,
@@ -439,7 +580,7 @@ const styles = StyleSheet.create({
   toastText: {
     color: '#fff',
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '600',
     flex: 1,
   },
 });

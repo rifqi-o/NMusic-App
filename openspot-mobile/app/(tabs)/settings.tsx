@@ -11,6 +11,7 @@ import {
   FlatList,
   Share,
   Platform,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +23,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { ThemeMode, useThemeMode } from '@/hooks/theme-mode';
 import { useApiStatus } from '@/hooks/useApiStatus';
 import { useToast } from '@/hooks/useToast';
+
 const CURRENT_VERSION = '3.1.5';
 const LINKEDIN_URL = 'https://www.linkedin.com/in/jash-gro/';
 const TELEGRAM_URL = 'https://telegram.dog/deveIoper_x';
@@ -29,7 +31,8 @@ const INSTAGRAM_URL = 'https://www.instagram.com/jash_gro/';
 const YOUTUBE_URL = 'https://www.youtube.com/@nerdsClub';
 const TWITTER_URL = 'https://twitter.com/jash_gro';
 const GITHUB_URL = 'https://github.com/BlackHatDevX';
-const UPDATE_CONFIG_URL = 'https://raw.githubusercontent.com/BlackHatDevX/openspot-config/refs/heads/main/update-mobile.json';
+const UPDATE_CONFIG_URL =
+  'https://raw.githubusercontent.com/BlackHatDevX/openspot-config/refs/heads/main/update-mobile.json';
 const KWORD_URL = 'https://kworb.net/spotify/';
 const REGION_OVERRIDE_KEY = 'openspot_region_override_v1';
 const REGION_URL_MAP_KEY = 'openspot_region_url_map_v1';
@@ -92,7 +95,9 @@ export default function SettingsScreen() {
   };
 
   const platformUpdateConfig = updateConfig
-    ? (Platform.OS === 'ios' ? updateConfig.ios : updateConfig.android)
+    ? Platform.OS === 'ios'
+      ? updateConfig.ios
+      : updateConfig.android
     : null;
 
   const isVersionSupported = platformUpdateConfig
@@ -105,13 +110,14 @@ export default function SettingsScreen() {
 
   const theme = useMemo(
     () => ({
-      background: isDark ? '#050505' : '#f5efe6',
-      surface: isDark ? '#121212' : '#fffaf2',
-      surfaceElevated: isDark ? '#1b1b1b' : '#efe4d6',
-      textPrimary: isDark ? '#ffffff' : '#2d2219',
-      textSecondary: isDark ? '#a9a9a9' : '#7a6251',
-      border: isDark ? '#272727' : '#e4d5c5',
-      accent: isDark ? '#1DB954' : '#167c3a',
+      background: isDark ? '#000000' : '#f5efe6',
+      surface: isDark ? '#12121A' : '#fffaf2',
+      surfaceElevated: isDark ? '#1A1A26' : '#efe4d6',
+      textPrimary: isDark ? '#F4F4F6' : '#2d2219',
+      textSecondary: isDark ? '#9CA3AF' : '#7a6251',
+      border: isDark ? 'rgba(255, 255, 255, 0.11)' : '#e4d5c5',
+      accent: isDark ? '#8B5CF6' : '#6D28D9',
+      accentSoft: isDark ? '#A78BFA' : '#6D28D9',
     }),
     [isDark]
   );
@@ -145,7 +151,8 @@ export default function SettingsScreen() {
       const response = await fetch(KWORD_URL);
       const html = await response.text();
       const regionMap: Record<string, string> = {};
-      const regex = /<tr><td class="mp text">([^<]+)<\/td>\s*<td class="mp text">[\s\S]*?<a href="([^"]+)">Weekly<\/a>/g;
+      const regex =
+        /<tr><td class="mp text">([^<]+)<\/td>\s*<td class="mp text">[\s\S]*?<a href="([^"]+)">Weekly<\/a>/g;
       let match;
       while ((match = regex.exec(html)) !== null) {
         const name = match[1].trim();
@@ -172,7 +179,8 @@ export default function SettingsScreen() {
       const platformConfig = Platform.OS === 'ios' ? data.ios : data.android;
       setLatestVersion(platformConfig.latest_version);
 
-      const isSupported = compareVersions(currentVersion, platformConfig.min_supported_version) >= 0;
+      const isSupported =
+        compareVersions(currentVersion, platformConfig.min_supported_version) >= 0;
       const hasUpdate = compareVersions(platformConfig.latest_version, currentVersion) > 0;
 
       if (!isSupported || (platformConfig.force_update && hasUpdate)) {
@@ -190,7 +198,14 @@ export default function SettingsScreen() {
 
     const loadAllSettings = async () => {
       try {
-        const [storedRegion, storedLanguage, storedProvider, storedTrending, storedRotating, cachedMap] = await Promise.all([
+        const [
+          storedRegion,
+          storedLanguage,
+          storedProvider,
+          storedTrending,
+          storedRotating,
+          cachedMap,
+        ] = await Promise.all([
           AsyncStorage.getItem(REGION_OVERRIDE_KEY),
           AsyncStorage.getItem(LANGUAGE_KEY),
           AsyncStorage.getItem(PROVIDER_KEY),
@@ -268,13 +283,13 @@ export default function SettingsScreen() {
       showToast('Currently API is down. Please use Saavn.', 'error');
       return;
     }
-    
+
     if (nextProvider === 'ytmusic' && provider !== 'ytmusic') {
       setPendingProvider(nextProvider);
       setShowBetaWarning(true);
       return;
     }
-    
+
     setProvider(nextProvider);
     try {
       await AsyncStorage.setItem(PROVIDER_KEY, nextProvider);
@@ -320,9 +335,27 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+    <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: theme.background }]}>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={theme.background}
+        translucent={false}
+      />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Text style={[styles.title, { color: theme.textPrimary }]}>{t('settings.settings')}</Text>
+        <View style={styles.headerRow}>
+          <Text style={[styles.title, { color: theme.textPrimary }]}>{t('settings.settings')}</Text>
+          <View
+            style={[
+              styles.nmusicBadge,
+              {
+                backgroundColor: isDark ? 'rgba(139, 92, 246, 0.16)' : theme.surfaceElevated,
+                borderColor: isDark ? 'rgba(167, 139, 250, 0.35)' : theme.border,
+              },
+            ]}
+          >
+            <Text style={[styles.nmusicBadgeText, { color: theme.accentSoft }]}>NMusic iOS</Text>
+          </View>
+        </View>
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{t('settings.theme')}</Text>
@@ -339,7 +372,14 @@ export default function SettingsScreen() {
                   ]}
                   onPress={() => setMode(option.value)}
                 >
-                  <Text style={[styles.segmentText, { color: active ? '#fff' : theme.textSecondary }]}>{option.label}</Text>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? '#fff' : theme.textSecondary },
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
                 </TouchableOpacity>
               );
             })}
@@ -349,7 +389,10 @@ export default function SettingsScreen() {
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{t('settings.language')}</Text>
           <TouchableOpacity
-            style={[styles.dropdownButton, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
+            style={[
+              styles.dropdownButton,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+            ]}
             onPress={() => setIsLanguageModalOpen(true)}
           >
             <Text style={[styles.dropdownButtonText, { color: theme.textPrimary }]}>
@@ -360,11 +403,13 @@ export default function SettingsScreen() {
         </View>
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{t('settings.music_provider')}</Text>
+          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+            {t('settings.music_provider')}
+          </Text>
           <Text style={[styles.cardText, { color: theme.textSecondary }]}>
             {t('settings.provider_description')}
           </Text>
-          <View style={styles.segmentRow}>
+          <View style={[styles.segmentRow, { marginTop: 8 }]}>
             {providerOptions.map((option) => {
               const active = provider === option.value;
               return (
@@ -377,7 +422,14 @@ export default function SettingsScreen() {
                   ]}
                   onPress={() => handleProviderChange(option.value)}
                 >
-                  <Text style={[styles.segmentText, { color: active ? '#fff' : theme.textSecondary }]}>{option.label}</Text>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? '#fff' : theme.textSecondary },
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
                 </TouchableOpacity>
               );
             })}
@@ -386,12 +438,19 @@ export default function SettingsScreen() {
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <View style={styles.toggleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 2 }]}>{t('settings.rotating_cover')}</Text>
-              <Text style={[styles.cardText, { color: theme.textSecondary }]}>{t('settings.rotating_cover_description')}</Text>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 2 }]}>
+                {t('settings.rotating_cover')}
+              </Text>
+              <Text style={[styles.cardText, { color: theme.textSecondary }]}>
+                {t('settings.rotating_cover_description')}
+              </Text>
             </View>
             <TouchableOpacity
-              style={[styles.toggleTrack, { backgroundColor: rotatingCover ? theme.accent : theme.surfaceElevated }]}
+              style={[
+                styles.toggleTrack,
+                { backgroundColor: rotatingCover ? theme.accent : theme.surfaceElevated },
+              ]}
               onPress={() => handleRotatingCoverToggle(!rotatingCover)}
               activeOpacity={0.8}
             >
@@ -402,12 +461,19 @@ export default function SettingsScreen() {
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <View style={styles.toggleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 2 }]}>{t('settings.trending')}</Text>
-              <Text style={[styles.cardText, { color: theme.textSecondary }]}>{t('settings.trending_description')}</Text>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 2 }]}>
+                {t('settings.trending')}
+              </Text>
+              <Text style={[styles.cardText, { color: theme.textSecondary }]}>
+                {t('settings.trending_description')}
+              </Text>
             </View>
             <TouchableOpacity
-              style={[styles.toggleTrack, { backgroundColor: trendingEnabled ? theme.accent : theme.surfaceElevated }]}
+              style={[
+                styles.toggleTrack,
+                { backgroundColor: trendingEnabled ? theme.accent : theme.surfaceElevated },
+              ]}
               onPress={() => handleTrendingToggle(!trendingEnabled)}
               activeOpacity={0.8}
             >
@@ -417,7 +483,14 @@ export default function SettingsScreen() {
 
           <View style={[!trendingEnabled && { opacity: 0.5 }]}>
             <TouchableOpacity
-              style={[styles.dropdownButton, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, marginTop: 12 }]}
+              style={[
+                styles.dropdownButton,
+                {
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.border,
+                  marginTop: 12,
+                },
+              ]}
               onPress={async () => {
                 await refreshRegionOptionsIfStale();
                 setIsRegionModalOpen(true);
@@ -438,21 +511,31 @@ export default function SettingsScreen() {
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{t('settings.version')}</Text>
-          <Text style={[styles.cardText, { color: theme.textSecondary }]}>Current: v{currentVersion}</Text>
+          <Text style={[styles.cardText, { color: theme.textSecondary }]}>
+            Current: v{currentVersion}
+          </Text>
           {latestVersion && (
-            <Text style={[styles.cardText, { color: updateAvailable ? theme.accent : theme.textSecondary }]}>
+            <Text
+              style={[
+                styles.cardText,
+                { color: updateAvailable ? theme.accentSoft : theme.textSecondary },
+              ]}
+            >
               Latest: v{latestVersion}
               {updateAvailable && !isVersionSupported && ' (Update Required)'}
               {updateAvailable && isVersionSupported && ' (Update Available)'}
             </Text>
           )}
           {!isVersionSupported && (
-            <Text style={[styles.cardText, { color: '#ff4444', marginTop: 4 }]}>
+            <Text style={[styles.cardText, { color: '#FB7185', marginTop: 4 }]}>
               Your version is no longer supported. Please update to continue.
             </Text>
           )}
           <View style={styles.versionButtonsRow}>
-            <TouchableOpacity style={[styles.primaryButton, { backgroundColor: theme.accent, flex: 1 }]} onPress={checkForUpdates}>
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: theme.accent, flex: 1 }]}
+              onPress={checkForUpdates}
+            >
               {isCheckingUpdate ? (
                 <ActivityIndicator color="#fff" />
               ) : (
@@ -460,39 +543,56 @@ export default function SettingsScreen() {
               )}
             </TouchableOpacity>
             {platformUpdateConfig && (
-              <TouchableOpacity style={[styles.secondaryButton, { borderColor: theme.border, flex: 1, marginLeft: 8 }]} onPress={() => setShowChangelog(true)}>
-                <Text style={[styles.secondaryButtonText, { color: theme.textPrimary }]}>Changelog</Text>
+              <TouchableOpacity
+                style={[
+                  styles.secondaryButton,
+                  { borderColor: theme.border, flex: 1, marginLeft: 8 },
+                ]}
+                onPress={() => setShowChangelog(true)}
+              >
+                <Text style={[styles.secondaryButtonText, { color: theme.textPrimary }]}>
+                  Changelog
+                </Text>
               </TouchableOpacity>
             )}
           </View>
           {updateAvailable && platformUpdateConfig && (
-            <TouchableOpacity style={[styles.primaryButton, { backgroundColor: '#ff4444', marginTop: 8 }]} onPress={() => Linking.openURL(platformUpdateConfig.release_url)}>
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: '#E11D48', marginTop: 8 }]}
+              onPress={() => Linking.openURL(platformUpdateConfig.release_url)}
+            >
               <Text style={styles.primaryButtonText}>Update Now</Text>
             </TouchableOpacity>
           )}
 
           <View style={[styles.shareSection, { borderTopColor: theme.border }]}>
-            <Text style={[styles.shareTitle, { color: theme.textPrimary }]}>{t('settings.share_with_friends')}</Text>
+            <Text style={[styles.shareTitle, { color: theme.textPrimary }]}>
+              {t('settings.share_with_friends')}
+            </Text>
             <Text style={[styles.shareText, { color: theme.textSecondary }]}>
               {t('settings.share_description')}
             </Text>
             <TouchableOpacity
               style={[styles.shareButton, { backgroundColor: theme.accent }]}
               onPress={async () => {
-                const shareUrl = platformUpdateConfig?.release_url
-                  || (Platform.OS === 'ios'
+                const shareUrl =
+                  platformUpdateConfig?.release_url ||
+                  (Platform.OS === 'ios'
                     ? `https://github.com/BlackHatDevX/openspot-music-app/releases/download/v${currentVersion}/OpenSpot-${currentVersion}-release.ipa`
                     : `https://github.com/BlackHatDevX/openspot-music-app/releases/download/v${currentVersion}/OpenSpot-${currentVersion}-release.apk`);
                 try {
                   await Share.share({
                     message: `${t('settings.share_message')}\n\n${shareUrl}`,
                   });
-                } catch {
-                  // User cancelled or failed
-                }
+                } catch {}
               }}
             >
-              <Ionicons name="share-social" size={18} color="#fff" style={styles.shareButtonIcon} />
+              <Ionicons
+                name="share-social"
+                size={18}
+                color="#fff"
+                style={styles.shareButtonIcon}
+              />
               <Text style={styles.shareButtonText}>{t('settings.share_app')}</Text>
             </TouchableOpacity>
           </View>
@@ -504,39 +604,59 @@ export default function SettingsScreen() {
             {t('settings.connect_description')}
           </Text>
           <View style={styles.socialButtonsRow}>
-            <TouchableOpacity style={styles.socialButton} onPress={() => Linking.openURL(LINKEDIN_URL)}>
-              <Ionicons name="logo-linkedin" size={24} color={theme.accent} />
+            <TouchableOpacity
+              style={[styles.socialButton, { backgroundColor: theme.surfaceElevated }]}
+              onPress={() => Linking.openURL(LINKEDIN_URL)}
+            >
+              <Ionicons name="logo-linkedin" size={22} color={theme.accentSoft} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.socialButton} onPress={() => Linking.openURL(TELEGRAM_URL)}>
-              <Ionicons name="send" size={24} color={theme.accent} />
+            <TouchableOpacity
+              style={[styles.socialButton, { backgroundColor: theme.surfaceElevated }]}
+              onPress={() => Linking.openURL(TELEGRAM_URL)}
+            >
+              <Ionicons name="send" size={22} color={theme.accentSoft} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.socialButton} onPress={() => Linking.openURL(INSTAGRAM_URL)}>
-              <Ionicons name="logo-instagram" size={24} color={theme.accent} />
+            <TouchableOpacity
+              style={[styles.socialButton, { backgroundColor: theme.surfaceElevated }]}
+              onPress={() => Linking.openURL(INSTAGRAM_URL)}
+            >
+              <Ionicons name="logo-instagram" size={22} color={theme.accentSoft} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.socialButton} onPress={() => Linking.openURL(GITHUB_URL)}>
-              <Ionicons name="logo-github" size={24} color={theme.accent} />
+            <TouchableOpacity
+              style={[styles.socialButton, { backgroundColor: theme.surfaceElevated }]}
+              onPress={() => Linking.openURL(GITHUB_URL)}
+            >
+              <Ionicons name="logo-github" size={22} color={theme.accentSoft} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.socialButton} onPress={() => Linking.openURL(TWITTER_URL)}>
-              <Ionicons name="logo-twitter" size={24} color={theme.accent} />
+            <TouchableOpacity
+              style={[styles.socialButton, { backgroundColor: theme.surfaceElevated }]}
+              onPress={() => Linking.openURL(TWITTER_URL)}
+            >
+              <Ionicons name="logo-twitter" size={22} color={theme.accentSoft} />
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{t('settings.stay_updated')}</Text>
+          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+            {t('settings.stay_updated')}
+          </Text>
           <Text style={[styles.cardText, { color: theme.textSecondary, marginBottom: 12 }]}>
             {t('settings.stay_updated_description')}
           </Text>
           <View style={styles.updateButtonsRow}>
             <TouchableOpacity
-              style={[styles.updateButton, { backgroundColor: theme.accent, flex: 1, marginRight: 8 }]}
+              style={[
+                styles.updateButton,
+                { backgroundColor: theme.accent, flex: 1, marginRight: 8 },
+              ]}
               onPress={() => Linking.openURL(TELEGRAM_URL)}
             >
               <Ionicons name="send" size={18} color="#fff" style={styles.updateButtonIcon} />
               <Text style={styles.updateButtonText}>{t('settings.telegram')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.updateButton, { backgroundColor: '#ff0000', flex: 1 }]}
+              style={[styles.updateButton, { backgroundColor: '#E11D48', flex: 1 }]}
               onPress={() => Linking.openURL(YOUTUBE_URL)}
             >
               <Ionicons name="logo-youtube" size={18} color="#fff" style={styles.updateButtonIcon} />
@@ -547,11 +667,12 @@ export default function SettingsScreen() {
 
         <View style={styles.footer}>
           <Text style={[styles.footerText, { color: theme.textSecondary }]}>
-            Made with <Text style={{ color: '#ff4444' }}>❤</Text> by @jashgro
+            NMusic UI · Powered by OpenSpot Engine
           </Text>
         </View>
       </ScrollView>
 
+      {/* Language Modal */}
       <Modal
         visible={isLanguageModalOpen}
         transparent
@@ -559,8 +680,15 @@ export default function SettingsScreen() {
         onRequestClose={() => setIsLanguageModalOpen(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.languageModalCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 12 }]}>{t('settings.language')}</Text>
+          <View
+            style={[
+              styles.languageModalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 12 }]}>
+              {t('settings.language')}
+            </Text>
             <FlatList
               data={languageOptions}
               keyExtractor={(item) => item.value}
@@ -571,7 +699,7 @@ export default function SettingsScreen() {
                     style={[
                       styles.languageOptionRow,
                       { borderColor: theme.border, backgroundColor: theme.surfaceElevated },
-                      active && { borderColor: theme.accent },
+                      active && { borderColor: theme.accentSoft },
                     ]}
                     onPress={() => {
                       void handleLanguageChange(item.value);
@@ -579,32 +707,48 @@ export default function SettingsScreen() {
                     }}
                   >
                     <View>
-                      <Text style={[styles.languageOptionTitle, { color: theme.textPrimary }]}>{item.label}</Text>
-                      <Text style={[styles.languageOptionSubtitle, { color: theme.textSecondary }]}>{item.nativeLabel}</Text>
+                      <Text style={[styles.languageOptionTitle, { color: theme.textPrimary }]}>
+                        {item.label}
+                      </Text>
+                      <Text style={[styles.languageOptionSubtitle, { color: theme.textSecondary }]}>
+                        {item.nativeLabel}
+                      </Text>
                     </View>
-                    {active && <Ionicons name="checkmark-circle" size={18} color={theme.accent} />}
+                    {active && <Ionicons name="checkmark-circle" size={18} color={theme.accentSoft} />}
                   </TouchableOpacity>
                 );
               }}
               ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
             />
-            <TouchableOpacity style={styles.cancelButtonRow} onPress={() => setIsLanguageModalOpen(false)}>
-              <Text style={{ color: theme.textPrimary, fontSize: 15 }}>{t('common.close')}</Text>
+            <TouchableOpacity
+              style={styles.cancelButtonRow}
+              onPress={() => setIsLanguageModalOpen(false)}
+            >
+              <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '600' }}>
+                {t('common.close')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* Force Update Modal */}
-            <Modal
+      {/* Region Modal */}
+      <Modal
         visible={isRegionModalOpen}
         transparent
         animationType="fade"
         onRequestClose={() => setIsRegionModalOpen(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.languageModalCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 12 }]}>{t('settings.region')}</Text>
+          <View
+            style={[
+              styles.languageModalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 12 }]}>
+              {t('settings.region')}
+            </Text>
             <FlatList
               data={regionOptions}
               keyExtractor={(item) => item}
@@ -616,7 +760,7 @@ export default function SettingsScreen() {
                     style={[
                       styles.languageOptionRow,
                       { borderColor: theme.border, backgroundColor: theme.surfaceElevated },
-                      active && { borderColor: theme.accent },
+                      active && { borderColor: theme.accentSoft },
                     ]}
                     onPress={() => {
                       handleRegionChange(item);
@@ -624,46 +768,78 @@ export default function SettingsScreen() {
                     }}
                   >
                     <View>
-                      <Text style={[styles.languageOptionTitle, { color: theme.textPrimary }]}>{label}</Text>
+                      <Text style={[styles.languageOptionTitle, { color: theme.textPrimary }]}>
+                        {label}
+                      </Text>
                     </View>
-                    {active && <Ionicons name="checkmark-circle" size={18} color={theme.accent} />}
+                    {active && <Ionicons name="checkmark-circle" size={18} color={theme.accentSoft} />}
                   </TouchableOpacity>
                 );
               }}
               ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
             />
-            <TouchableOpacity style={styles.cancelButtonRow} onPress={() => setIsRegionModalOpen(false)}>
-              <Text style={{ color: theme.textPrimary, fontSize: 15 }}>{t('common.close')}</Text>
+            <TouchableOpacity
+              style={styles.cancelButtonRow}
+              onPress={() => setIsRegionModalOpen(false)}
+            >
+              <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '600' }}>
+                {t('common.close')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      <Modal
-        visible={showForceUpdate} transparent animationType="fade">
+      {/* Force Update Modal */}
+      <Modal visible={showForceUpdate} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={[styles.updateModalCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Ionicons name="warning" size={48} color="#ff4444" style={{ alignSelf: 'center', marginBottom: 12 }} />
-            <Text style={[styles.cardTitle, { color: theme.textPrimary, textAlign: 'center', fontSize: 18 }]}>
+          <View
+            style={[
+              styles.updateModalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Ionicons
+              name="warning"
+              size={48}
+              color="#FB7185"
+              style={{ alignSelf: 'center', marginBottom: 12 }}
+            />
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: theme.textPrimary, textAlign: 'center', fontSize: 18 },
+              ]}
+            >
               {!isVersionSupported ? 'Update Required' : 'Update Available'}
             </Text>
-            <Text style={[styles.cardText, { color: theme.textSecondary, textAlign: 'center', marginBottom: 16 }]}>
+            <Text
+              style={[
+                styles.cardText,
+                { color: theme.textSecondary, textAlign: 'center', marginBottom: 16 },
+              ]}
+            >
               {!isVersionSupported
                 ? `Your version (v${currentVersion}) is no longer supported. Minimum required: v${platformUpdateConfig?.min_supported_version}`
                 : `A new version (v${platformUpdateConfig?.latest_version}) is available. Please update to continue.`}
             </Text>
-            {platformUpdateConfig?.changelog && platformUpdateConfig.changelog[platformUpdateConfig.latest_version] && (
-              <View style={[styles.changelogBox, { backgroundColor: theme.surfaceElevated }]}>
-                <Text style={[styles.changelogTitle, { color: theme.textPrimary }]}>What&apos;s New:</Text>
-                {platformUpdateConfig.changelog[platformUpdateConfig.latest_version].map((item, idx) => (
-                  <Text key={idx} style={[styles.changelogItem, { color: theme.textSecondary }]}>
-                    • {item}
+            {platformUpdateConfig?.changelog &&
+              platformUpdateConfig.changelog[platformUpdateConfig.latest_version] && (
+                <View style={[styles.changelogBox, { backgroundColor: theme.surfaceElevated }]}>
+                  <Text style={[styles.changelogTitle, { color: theme.textPrimary }]}>
+                    What&apos;s New:
                   </Text>
-                ))}
-              </View>
-            )}
+                  {platformUpdateConfig.changelog[platformUpdateConfig.latest_version].map(
+                    (item, idx) => (
+                      <Text key={idx} style={[styles.changelogItem, { color: theme.textSecondary }]}>
+                        - {item}
+                      </Text>
+                    )
+                  )}
+                </View>
+              )}
             <TouchableOpacity
-              style={[styles.primaryButton, { backgroundColor: '#ff4444', marginTop: 16 }]} 
+              style={[styles.primaryButton, { backgroundColor: '#E11D48', marginTop: 16 }]}
               onPress={() => Linking.openURL(platformUpdateConfig?.release_url || '')}
             >
               <Text style={styles.primaryButtonText}>Update Now</Text>
@@ -673,26 +849,49 @@ export default function SettingsScreen() {
       </Modal>
 
       {/* Changelog Modal */}
-      <Modal visible={showChangelog} transparent animationType="fade" onRequestClose={() => setShowChangelog(false)}>
+      <Modal
+        visible={showChangelog}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowChangelog(false)}
+      >
         <View style={styles.modalOverlay}>
-          <View style={[styles.changelogModalCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 12 }]}>Changelog</Text>
+          <View
+            style={[
+              styles.changelogModalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 12 }]}>
+              Changelog
+            </Text>
             <ScrollView showsVerticalScrollIndicator={false}>
-              {platformUpdateConfig?.changelog && Object.entries(platformUpdateConfig.changelog)
-                .sort(([a], [b]) => compareVersions(b, a))
-                .map(([version, items]) => (
-                  <View key={version} style={styles.changelogVersion}>
-                    <Text style={[styles.changelogVersionTitle, { color: theme.textPrimary }]}>v{version}</Text>
-                    {items.map((item, idx) => (
-                      <Text key={idx} style={[styles.changelogItem, { color: theme.textSecondary }]}>
-                        • {item}
+              {platformUpdateConfig?.changelog &&
+                Object.entries(platformUpdateConfig.changelog)
+                  .sort(([a], [b]) => compareVersions(b, a))
+                  .map(([version, items]) => (
+                    <View key={version} style={styles.changelogVersion}>
+                      <Text style={[styles.changelogVersionTitle, { color: theme.textPrimary }]}>
+                        v{version}
                       </Text>
-                    ))}
-                  </View>
-                ))}
+                      {items.map((item, idx) => (
+                        <Text
+                          key={idx}
+                          style={[styles.changelogItem, { color: theme.textSecondary }]}
+                        >
+                          - {item}
+                        </Text>
+                      ))}
+                    </View>
+                  ))}
             </ScrollView>
-            <TouchableOpacity style={styles.cancelButtonRow} onPress={() => setShowChangelog(false)}>
-              <Text style={{ color: theme.textPrimary, fontSize: 15 }}>{t('common.close')}</Text>
+            <TouchableOpacity
+              style={styles.cancelButtonRow}
+              onPress={() => setShowChangelog(false)}
+            >
+              <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '600' }}>
+                {t('common.close')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -701,24 +900,54 @@ export default function SettingsScreen() {
       {/* Beta Warning Modal */}
       <Modal visible={showBetaWarning} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={[styles.betaWarningCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Ionicons name="warning" size={48} color={theme.accent} style={{ alignSelf: 'center', marginBottom: 12 }} />
-            <Text style={[styles.cardTitle, { color: theme.textPrimary, textAlign: 'center', fontSize: 18 }]}>
+          <View
+            style={[
+              styles.betaWarningCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Ionicons
+              name="warning"
+              size={48}
+              color={theme.accentSoft}
+              style={{ alignSelf: 'center', marginBottom: 12 }}
+            />
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: theme.textPrimary, textAlign: 'center', fontSize: 18 },
+              ]}
+            >
               {t('settings.beta_warning_title')}
             </Text>
-            <Text style={[styles.cardText, { color: theme.textSecondary, textAlign: 'center', marginBottom: 16 }]}>
+            <Text
+              style={[
+                styles.cardText,
+                { color: theme.textSecondary, textAlign: 'center', marginBottom: 16 },
+              ]}
+            >
               {t('settings.beta_warning_description')}
             </Text>
-            <TouchableOpacity style={styles.betaLinkRow} onPress={() => Linking.openURL('https://t.me/openspot_music/15')}>
-              <Text style={[styles.betaLinkText, { color: theme.accent }]}>{t('settings.beta_warning_link')}</Text>
-              <Ionicons name="arrow-forward" size={16} color={theme.accent} />
+            <TouchableOpacity
+              style={styles.betaLinkRow}
+              onPress={() => Linking.openURL('https://t.me/openspot_music/15')}
+            >
+              <Text style={[styles.betaLinkText, { color: theme.accentSoft }]}>
+                {t('settings.beta_warning_link')}
+              </Text>
+              <Ionicons name="arrow-forward" size={16} color={theme.accentSoft} />
             </TouchableOpacity>
             <View style={styles.betaButtonRow}>
               <TouchableOpacity
-                style={[styles.secondaryButton, { borderColor: theme.border, flex: 1, marginRight: 8 }]}
+                style={[
+                  styles.secondaryButton,
+                  { borderColor: theme.border, flex: 1, marginRight: 8 },
+                ]}
                 onPress={handleBetaWarningBack}
               >
-                <Text style={[styles.secondaryButtonText, { color: theme.textPrimary }]}>{t('settings.back')}</Text>
+                <Text style={[styles.secondaryButtonText, { color: theme.textPrimary }]}>
+                  {t('settings.back')}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: theme.accent, flex: 1 }]}
@@ -732,8 +961,18 @@ export default function SettingsScreen() {
       </Modal>
 
       {toastMessage && (
-        <View style={[styles.toastContainer, { backgroundColor: toastType === 'error' ? '#ff4444' : '#1DB954' }]}>
-          <Ionicons name={toastType === 'error' ? 'alert-circle' : 'checkmark-circle'} size={20} color="#fff" style={styles.toastIcon} />
+        <View
+          style={[
+            styles.toastContainer,
+            { backgroundColor: toastType === 'error' ? '#E11D48' : '#7C3AED' },
+          ]}
+        >
+          <Ionicons
+            name={toastType === 'error' ? 'alert-circle' : 'checkmark-circle'}
+            size={20}
+            color="#fff"
+            style={styles.toastIcon}
+          />
           <Text style={styles.toastText}>{toastMessage}</Text>
         </View>
       )}
@@ -747,19 +986,36 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 140,
+    paddingTop: 14,
+    paddingBottom: 160,
     gap: 12,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '800',
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 4,
   },
-  card: {
-    borderRadius: 16,
+  title: {
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  nmusicBadge: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
     borderWidth: 1,
-    padding: 14,
+  },
+  nmusicBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  card: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
   },
   cardTitle: {
     fontSize: 16,
@@ -767,12 +1023,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   cardText: {
-    fontSize: 14,
+    fontSize: 13.5,
     marginBottom: 4,
+    lineHeight: 19,
   },
   primaryButton: {
     marginTop: 10,
-    borderRadius: 12,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 42,
@@ -784,11 +1041,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   secondaryButton: {
-    marginTop: 8,
-    borderRadius: 12,
+    marginTop: 10,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 40,
+    minHeight: 42,
     borderWidth: 1,
   },
   secondaryButtonText: {
@@ -801,7 +1058,7 @@ const styles = StyleSheet.create({
   },
   segmentButton: {
     flex: 1,
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -814,8 +1071,8 @@ const styles = StyleSheet.create({
   dropdownButton: {
     minHeight: 44,
     borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    borderRadius: 14,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -828,14 +1085,14 @@ const styles = StyleSheet.create({
     width: '88%',
     maxHeight: '70%',
     borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 24,
+    padding: 18,
   },
   languageOptionRow: {
     borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -853,23 +1110,12 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingVertical: 8,
   },
-
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: 'rgba(0,0,0,0.75)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
-  },
-  linkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
-  },
-  linkText: {
-    fontSize: 14,
-    fontWeight: '500',
   },
   toggleRow: {
     flexDirection: 'row',
@@ -898,29 +1144,29 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   footerText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   versionButtonsRow: {
     flexDirection: 'row',
-    marginTop: 10,
+    marginTop: 8,
   },
   updateModalCard: {
     width: '90%',
     maxHeight: '80%',
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 24,
     padding: 20,
   },
   changelogModalCard: {
     width: '90%',
     maxHeight: '70%',
     borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 24,
+    padding: 18,
   },
   changelogBox: {
-    borderRadius: 12,
+    borderRadius: 14,
     padding: 12,
     marginTop: 8,
   },
@@ -952,12 +1198,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderRadius: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
+    borderRadius: 16,
+    zIndex: 120,
   },
   toastIcon: {
     marginRight: 10,
@@ -965,12 +1207,12 @@ const styles = StyleSheet.create({
   toastText: {
     color: '#fff',
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '600',
     flex: 1,
   },
   betaWarningCard: {
     width: '90%',
-    borderRadius: 16,
+    borderRadius: 24,
     borderWidth: 1,
     padding: 20,
     alignItems: 'center',
@@ -992,25 +1234,24 @@ const styles = StyleSheet.create({
   socialButtonsRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
-    marginTop: 8,
+    marginTop: 6,
   },
   socialButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: 'rgba(0,0,0,0.05)',
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
   },
   updateButtonsRow: {
     flexDirection: 'row',
-    marginTop: 8,
+    marginTop: 6,
   },
   updateButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    borderRadius: 999,
     paddingVertical: 12,
     paddingHorizontal: 16,
   },
@@ -1020,7 +1261,7 @@ const styles = StyleSheet.create({
   updateButtonText: {
     color: '#fff',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   shareSection: {
     marginTop: 16,
@@ -1041,7 +1282,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    borderRadius: 999,
     paddingVertical: 12,
     paddingHorizontal: 16,
   },

@@ -1,753 +1,885 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { View, StyleSheet, StatusBar, Text, TouchableOpacity, ScrollView, Modal, ActivityIndicator, FlatList } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useSearch } from '@/hooks/useSearch';
-import { TopBar } from '@/components/TopBar';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import Svg, { Defs, LinearGradient as SvgGradient, Path, Rect, Stop } from 'react-native-svg';
+import Animated, {
+  Easing,
+  FadeInDown,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { MusicPlayerContext } from './_layout';
 import { MusicAPI } from '@/lib/music-api';
 import { Track } from '@/types/music';
-import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
 import { useLikedSongs } from '@/hooks/useLikedSongs';
-import { HorizontalTrackList } from '@/components/HorizontalTrackList';
-import { useRouter , useFocusEffect } from 'expo-router';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useColorScheme } from '@/hooks/useColorScheme';
-import { COUNTRY_NAMES } from '@/constants/countryNames';
-import { useTranslation } from 'react-i18next';
-import { useThemeMode, ThemeMode } from '@/hooks/theme-mode';
-import { useConnectivity } from '@/hooks/useConnectivity';
-import { GreetingHeader } from '@/components/GreetingHeader';
-import { QuickActions } from '@/components/QuickActions';
-import { SectionHeader } from '@/components/SectionHeader';
 
-const KWORD_URL = 'https://kworb.net/spotify/';
-const REGION_URL_MAP_KEY = 'openspot_region_url_map_v1';
-const REGION_URL_MAP_TIMESTAMP_KEY = 'openspot_region_url_map_ts_v1';
-const REGION_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const TRENDING_TRACKS_CACHE_KEY = 'TRENDING_TRACKS_CACHE_V1';
-const REGION_OVERRIDE_KEY = 'openspot_region_override_v1';
-const LANGUAGE_KEY = 'openspot_language_v1';
-const FIRST_RUN_SETUP_KEY = 'openspot_first_run_setup_done_v1';
-const TRENDING_ENABLED_KEY = 'openspot_trending_enabled_v1';
+interface MoodChip {
+  id: string;
+  label: string;
+  queryPool: string[];
+}
+
+const HOME_CHIP: MoodChip = {
+  id: 'beranda',
+  label: 'Beranda',
+  queryPool: [
+    'Lagu Pop Indonesia Hits',
+    'Top Hits Indonesia Viral',
+    'Lagu Indonesia Terpopuler',
+    'Indonesian Indie Pop Hits',
+    'Musik Santai Indonesia',
+  ],
+};
+
+const MOOD_POOL: MoodChip[] = [
+  {
+    id: 'jawa-koplo',
+    label: 'Jawa / Koplo',
+    queryPool: [
+      'Lagu Jawa Populer',
+      'Dangdut Koplo Terbaru',
+      'Denny Caknan Guyon Waton',
+      'Ambyar Jawa Hits',
+      'Jawa Akustik Santai',
+    ],
+  },
+  {
+    id: 'santai',
+    label: 'Santai',
+    queryPool: [
+      'Lagu Akustik Santai Indonesia',
+      'Indie Chill Indonesia',
+      'Lagu Senja Kopi Santai',
+      'Acoustic Chill Covers',
+      'Lofi Chill Beats',
+    ],
+  },
+  {
+    id: 'fokus',
+    label: 'Fokus',
+    queryPool: [
+      'Instrumental Piano Fokus',
+      'Lo-Fi Study Beats',
+      'Ambient Chill Instrumental',
+      'Deep Focus Music',
+      'Acoustic Guitar Instrumental',
+    ],
+  },
+  {
+    id: 'energik',
+    label: 'Energik',
+    queryPool: [
+      'Lagu Upbeat Indonesia',
+      'Workout Pop Hits',
+      'EDM Remix Viral',
+      'Pop Rock Indonesia Enerjik',
+      'Party Hits Viral',
+    ],
+  },
+  {
+    id: 'nostalgia',
+    label: 'Nostalgia 2000an',
+    queryPool: [
+      'Band Indonesia 2000an Hits',
+      'Lagu Lawas Indonesia 2000an',
+      'Peterpan Sheila On 7 Dewa 19',
+      'Pop Melayu 2000an',
+      'Nostalgia Pop Indonesia',
+    ],
+  },
+  {
+    id: 'malam',
+    label: 'Larut Malam',
+    queryPool: [
+      'Lagu Galau Malam Hari',
+      'Midnight R&B Chill',
+      'Slow Pop Indonesia',
+      'Late Night Acoustic',
+      'Sad Indie Indonesia',
+    ],
+  },
+];
+
+const COLORS = {
+  bg: '#000000',
+  surfaceLow: '#0D0D12',
+  surfaceHigh: '#15151E',
+  surfaceHighest: '#1F1F2D',
+  primary: '#A78BFA',
+  primaryStrong: '#8B5CF6',
+  secondaryContainer: 'rgba(139, 92, 246, 0.24)',
+  secondaryBorder: 'rgba(167, 139, 250, 0.45)',
+  secondaryText: '#DDD6FE',
+  glassBorder: 'rgba(255, 255, 255, 0.08)',
+  textPrimary: '#F4F4F6',
+  textSecondary: '#9CA3AF',
+  rose: '#FB7185',
+};
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function pickRandomQuery(pool: string[], exclude?: string): string {
+  const candidates = exclude && pool.length > 1 ? pool.filter((q) => q !== exclude) : pool;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+function formatDuration(seconds?: number): string {
+  if (!seconds || seconds <= 0) return '';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
+function getTrackArtwork(track: Track): string {
+  return track.images?.large || track.images?.thumbnail || track.images?.small || track.albumCover || '';
+}
+
+function NMusicLogo() {
+  return (
+    <LinearGradient
+      colors={['#8B5CF6', '#5B21B6']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.logoBadge}
+    >
+      <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+        <Defs>
+          <SvgGradient id="waveGrad" x1="0" y1="0" x2="24" y2="24">
+            <Stop offset="0%" stopColor="#FFFFFF" />
+            <Stop offset="100%" stopColor="#DDD6FE" />
+          </SvgGradient>
+        </Defs>
+        <Rect x="3" y="9" width="2.6" height="6" rx="1.3" fill="url(#waveGrad)" />
+        <Rect x="7.8" y="5" width="2.6" height="14" rx="1.3" fill="url(#waveGrad)" />
+        <Rect x="12.6" y="3" width="2.6" height="18" rx="1.3" fill="url(#waveGrad)" />
+        <Rect x="17.4" y="7" width="2.6" height="10" rx="1.3" fill="url(#waveGrad)" />
+      </Svg>
+    </LinearGradient>
+  );
+}
+
+function EqualizerBars({ isPlaying }: { isPlaying: boolean }) {
+  const bar1 = useSharedValue(0.4);
+  const bar2 = useSharedValue(0.9);
+  const bar3 = useSharedValue(0.5);
+
+  useEffect(() => {
+    if (isPlaying) {
+      bar1.value = withRepeat(
+        withSequence(withTiming(1, { duration: 320 }), withTiming(0.3, { duration: 320 })),
+        -1,
+        true
+      );
+      bar2.value = withRepeat(
+        withSequence(withTiming(0.35, { duration: 280 }), withTiming(1, { duration: 280 })),
+        -1,
+        true
+      );
+      bar3.value = withRepeat(
+        withSequence(withTiming(0.95, { duration: 360 }), withTiming(0.25, { duration: 360 })),
+        -1,
+        true
+      );
+    } else {
+      bar1.value = withTiming(0.45, { duration: 200 });
+      bar2.value = withTiming(0.65, { duration: 200 });
+      bar3.value = withTiming(0.4, { duration: 200 });
+    }
+  }, [isPlaying, bar1, bar2, bar3]);
+
+  const s1 = useAnimatedStyle(() => ({ height: 14 * bar1.value }));
+  const s2 = useAnimatedStyle(() => ({ height: 14 * bar2.value }));
+  const s3 = useAnimatedStyle(() => ({ height: 14 * bar3.value }));
+
+  return (
+    <View style={styles.eqContainer}>
+      <Animated.View style={[styles.eqBar, s1]} />
+      <Animated.View style={[styles.eqBar, s2]} />
+      <Animated.View style={[styles.eqBar, s3]} />
+    </View>
+  );
+}
 
 export default function HomeScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const { t, i18n } = useTranslation();
-  const { mode, setMode } = useThemeMode();
-  const isDark = colorScheme !== 'light';
-  const theme = useMemo(
-    () => ({
-      background: isDark ? '#050505' : '#f5efe6',
-      surface: isDark ? '#121212' : '#fffaf2',
-      surfaceElevated: isDark ? '#1b1b1b' : '#efe4d6',
-      textPrimary: isDark ? '#ffffff' : '#2d2219',
-      textSecondary: isDark ? '#a9a9a9' : '#7a6251',
-      border: isDark ? '#272727' : '#e4d5c5',
-      accent: isDark ? '#1DB954' : '#167c3a',
-    }),
-    [isDark]
-  );
-
-  const [currentView, setCurrentView] = React.useState<'home' | 'search'>('home');
-  const searchState = useSearch();
-  const { clearResults } = searchState;
-  const { handleTrackSelect, musicQueue, isPlaying, currentTrack } = useContext(MusicPlayerContext);
-  const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
-  const { getLikedSongsAsTrack } = useLikedSongs();
+  const insets = useSafeAreaInsets();
+  const { handleTrackSelect, isPlaying, currentTrack } = useContext(MusicPlayerContext);
+  const { isLiked, toggleLike, getLikedSongsAsTrack } = useLikedSongs();
   const likedTracks = getLikedSongsAsTrack();
-  const [detectedCountry, setDetectedCountry] = useState('your country');
-  const [regionOverride, setRegionOverride] = useState<string>('auto');
-  const [countryLoading, setCountryLoading] = useState(true);
-  const [regionUrlMap, setRegionUrlMap] = useState<Record<string, string>>({});
-  const [trendingCache, setTrendingCache] = useState<Record<string, Track>>({});
-  const [recentlyPlayedTracks, setRecentlyPlayedTracks] = useState<Track[]>([]);
-  const [showFirstRunSetup, setShowFirstRunSetup] = useState(false);
-  const [setupRegion, setSetupRegion] = useState<string>('auto');
-  const [setupLanguage, setSetupLanguage] = useState<string>('en');
-  const [setupTheme, setSetupTheme] = useState<ThemeMode>(mode);
-  const [isSavingSetup, setIsSavingSetup] = useState(false);
-  const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false);
-  const [isRegionModalOpen, setIsRegionModalOpen] = useState(false);
-  const { isOffline } = useConnectivity();
-  const wasOfflineRef = React.useRef(false);
-  const [trendingEnabled, setTrendingEnabled] = useState<boolean>(true);
-  const scrollRef = useRef<ScrollView>(null);
 
-  const languageOptions: { label: string; value: string; nativeLabel: string }[] = [
-    { label: 'English', value: 'en', nativeLabel: 'English' },
-    { label: 'Hindi', value: 'hi', nativeLabel: 'Hindi' },
-    { label: 'Spanish', value: 'es', nativeLabel: 'Espanol' },
-    { label: 'Chinese', value: 'zh', nativeLabel: 'Zhongwen' },
-    { label: 'German', value: 'de', nativeLabel: 'Deutsch' },
-    { label: 'French', value: 'fr', nativeLabel: 'Francais' },
-    { label: 'Russian', value: 'ru', nativeLabel: 'Russkiy' },
-    { label: 'Hebrew', value: 'he', nativeLabel: 'Ivrit' },
-    { label: 'Turkish', value: 'tr', nativeLabel: 'Türkçe' },
-    { label: 'Korean', value: 'ko', nativeLabel: '한국어' },
-  ];
+  const [moodChips, setMoodChips] = useState<MoodChip[]>(() => [HOME_CHIP, ...shuffleArray(MOOD_POOL)]);
+  const [activeChipId, setActiveChipId] = useState<string>('beranda');
+  const [mixTracks, setMixTracks] = useState<Track[]>([]);
+  const [recentTracks, setRecentTracks] = useState<Track[]>([]);
+  const [isLoadingMix, setIsLoadingMix] = useState<boolean>(true);
+  const [activeArtistLabel, setActiveArtistLabel] = useState<string>('Untukmu');
 
-  
-  useEffect(() => {
-    (async () => {
-      try {
-        const [cacheStr, mapStr, done, stored, storedRegion, timestamp] = await Promise.all([
-          AsyncStorage.getItem(TRENDING_TRACKS_CACHE_KEY),
-          AsyncStorage.getItem(REGION_URL_MAP_KEY),
-          AsyncStorage.getItem(FIRST_RUN_SETUP_KEY),
-          AsyncStorage.getItem(TRENDING_ENABLED_KEY),
-          AsyncStorage.getItem(REGION_OVERRIDE_KEY),
-          AsyncStorage.getItem(REGION_URL_MAP_TIMESTAMP_KEY),
-        ]);
-        if (cacheStr) setTrendingCache(JSON.parse(cacheStr));
-        if (mapStr) setRegionUrlMap(JSON.parse(mapStr));
-        if (!done) setShowFirstRunSetup(true);
-        if (stored !== null) setTrendingEnabled(stored === 'true');
-        if (storedRegion && storedRegion.trim()) setRegionOverride(storedRegion);
+  const lastQueryRef = useRef<string>('');
+  const scrollY = useSharedValue(0);
+  const spinDeg = useSharedValue(0);
 
-        const isStale = !timestamp || Date.now() - parseInt(timestamp, 10) > REGION_CACHE_TTL_MS;
-        if (isStale) {
-          const res = await fetch(KWORD_URL);
-          const html = await res.text();
-          const freshMap: Record<string, string> = {};
-          const regex = /<tr><td class="mp text">([^<]+)<\/td>\s*<td class="mp text">[\s\S]*?<a href="([^"]+)">Weekly<\/a>/g;
-          let match;
-          while ((match = regex.exec(html)) !== null) {
-            const name = match[1].trim();
-            freshMap[name] = `https://kworb.net/spotify/${match[2]}`;
-          }
-          setRegionUrlMap(freshMap);
-          await AsyncStorage.setItem(REGION_URL_MAP_KEY, JSON.stringify(freshMap));
-          await AsyncStorage.setItem(REGION_URL_MAP_TIMESTAMP_KEY, Date.now().toString());
-        }
-      } catch (e) {
-        console.error('Failed to load cached data:', e);
-      }
-    })();
-  }, []);
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
 
-  useEffect(() => {
-    setSetupTheme(mode);
-  }, [mode]);
+  const headerBlurStyle = useAnimatedStyle(() => ({
+    opacity: withTiming(scrollY.value > 20 ? 1 : 0, { duration: 220 }),
+  }));
 
-  useEffect(() => {
-    if (!isOffline && wasOfflineRef.current) {
-      void (async () => {
-        try {
-          const timestamp = await AsyncStorage.getItem(REGION_URL_MAP_TIMESTAMP_KEY);
-          const isStale = !timestamp || Date.now() - parseInt(timestamp, 10) > REGION_CACHE_TTL_MS;
-          if (!isStale) return;
+  const rerollIconStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${spinDeg.value}deg` }],
+  }));
 
-          const res = await fetch(KWORD_URL);
-          const html = await res.text();
-          const map: Record<string, string> = {};
-          const regex = /<tr><td class="mp text">([^<]+)<\/td>\s*<td class="mp text">[\s\S]*?<a href="([^"]+)">Weekly<\/a>/g;
-          let match;
-          while ((match = regex.exec(html)) !== null) {
-            const name = match[1].trim();
-            map[name] = `https://kworb.net/spotify/${match[2]}`;
-          }
-          setRegionUrlMap(map);
-          await AsyncStorage.setItem(REGION_URL_MAP_KEY, JSON.stringify(map));
-          await AsyncStorage.setItem(REGION_URL_MAP_TIMESTAMP_KEY, Date.now().toString());
-        } catch (e) {
-          console.error('Region URL map re-fetch error:', e);
-        }
-      })();
-      if (regionOverride === 'auto') {
-        void (async () => {
-          try {
-            setCountryLoading(true);
-            const res = await fetch('https://ipinfo.io/json');
-            const data = await res.json();
-            if (data && data.country && COUNTRY_NAMES[data.country]) {
-              setDetectedCountry(COUNTRY_NAMES[data.country]);
-            } else {
-              setDetectedCountry('your country');
-            }
-          } catch (e) {
-            console.error('Country re-fetch error:', e);
-          } finally {
-            setCountryLoading(false);
-          }
-        })();
-      }
-    }
-    wasOfflineRef.current = isOffline;
-  }, [isOffline, regionOverride]);
-
-  const loadRecentlyPlayed = React.useCallback(async () => {
+  const loadRecentlyPlayed = useCallback(async () => {
     try {
       const recent = await MusicAPI.getRecentlyPlayed();
-      setRecentlyPlayedTracks(recent);
-    } catch (error) {
-      console.error('Failed to load recently played tracks:', error);
-      setRecentlyPlayedTracks([]);
+      setRecentTracks(recent);
+    } catch {
+      setRecentTracks([]);
     }
   }, []);
+
+  const fetchMixForChip = useCallback(
+    async (chip: MoodChip, animateSpin = false) => {
+      if (animateSpin) {
+        spinDeg.value = 0;
+        spinDeg.value = withTiming(360, { duration: 550, easing: Easing.out(Easing.cubic) });
+      }
+      setIsLoadingMix(true);
+
+      let selectedQuery = pickRandomQuery(chip.queryPool, lastQueryRef.current);
+      if (chip.id === 'beranda' && likedTracks.length > 0 && Math.random() > 0.45) {
+        const randomLiked = likedTracks[Math.floor(Math.random() * likedTracks.length)];
+        if (randomLiked?.artist) {
+          selectedQuery = `${randomLiked.artist} lagu populer`;
+        }
+      }
+      lastQueryRef.current = selectedQuery;
+
+      try {
+        const res = await MusicAPI.searchTracks(selectedQuery);
+        const rawTracks = res?.tracks || [];
+        const uniqueMap = new Map<string, Track>();
+        for (const t of rawTracks) {
+          const key = `${t.id}`;
+          if (!uniqueMap.has(key)) uniqueMap.set(key, t);
+        }
+        const shuffled = shuffleArray(Array.from(uniqueMap.values())).slice(0, 18);
+        setMixTracks(shuffled);
+
+        if (chip.id === 'beranda' && shuffled[0]?.artist) {
+          setActiveArtistLabel(shuffled[0].artist.split(',')[0].trim());
+        } else {
+          setActiveArtistLabel(chip.label);
+        }
+      } catch (err) {
+        console.error('Failed to load NMusic mix:', err);
+      } finally {
+        setIsLoadingMix(false);
+      }
+    },
+    [likedTracks, spinDeg]
+  );
 
   useEffect(() => {
     void loadRecentlyPlayed();
-  }, [loadRecentlyPlayed]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch('https://ipinfo.io/json');
-        const data = await res.json();
-        if (data && data.country && COUNTRY_NAMES[data.country]) {
-          setDetectedCountry(COUNTRY_NAMES[data.country]);
-        } else {
-          setDetectedCountry('your country');
-        }
-      } catch (e) {
-        console.error('Country fetch error:', e);
-        setDetectedCountry('your country');
-      } finally {
-        setCountryLoading(false);
-      }
-    })();
+    void fetchMixForChip(HOME_CHIP, false);
   }, []);
 
-  const activeRegion = regionOverride === 'auto' ? detectedCountry : regionOverride;
-  const formattedActiveRegion = activeRegion
-    .split(' ')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchTrendingTracks = async (list: string[]) => {
-
-      let cache = { ...trendingCache };
-      const tracks: Track[] = [];
-      let cacheChanged = false;
-
-
-      for (const entry of list) {
-        if (cache[entry]) {
-          tracks.push(cache[entry]);
-        }
-      }
-
-
-      if (isMounted) {
-        setTrendingTracks([...tracks]);
-      }
-
-
-      for (const entry of list) {
-        if (!cache[entry]) {
-          try {
-            const res = await MusicAPI.searchTracks(entry);
-            if (res.tracks && res.tracks.length > 0) {
-              cache[entry] = res.tracks[0];
-              tracks.push(res.tracks[0]);
-              cacheChanged = true;
-
-
-              if (isMounted) {
-                setTrendingTracks([...tracks]);
-              }
-            } else {
-              console.warn(`[Trending] No results for: ${entry}`);
-            }
-          } catch (e) {
-            console.error(`[Trending] Error fetching "${entry}":`, e);
-          }
-        }
-      }
-
-      if (cacheChanged) {
-        setTrendingCache(cache);
-        try {
-          await AsyncStorage.setItem(TRENDING_TRACKS_CACHE_KEY, JSON.stringify(cache));
-        } catch (e) {
-          console.error('Failed to save trending tracks cache:', e);
-        }
-      }
-    };
-
-    const fetchKworbWeekly = async (weeklyUrl: string) => {
-      try {
-        const res = await fetch(weeklyUrl);
-        const html = await res.text();
-        const trackRegex = /<td class="text mp"><div><a href="[^"]+">([^<]+)<\/a> - <a href="[^"]+">([^<]+)<\/a>/g;
-        const searchQueries: string[] = [];
-        let match;
-        while ((match = trackRegex.exec(html)) !== null) {
-          searchQueries.push(match[2].trim());
-        }
-        fetchTrendingTracks(searchQueries.slice(0, 50));
-      } catch (e) {
-        console.error('Failed to fetch kworb weekly chart:', e);
-        if (isMounted) setTrendingTracks([]);
-      }
-    };
-
-    if (!countryLoading && activeRegion && activeRegion !== 'your country') {
-      const activeKey = activeRegion.toLowerCase();
-      const regionKey = Object.keys(regionUrlMap).find(k => k.toLowerCase() === activeKey);
-      if (regionKey && regionUrlMap[regionKey]) {
-        fetchKworbWeekly(regionUrlMap[regionKey]);
-      } else {
-        const globalKey = Object.keys(regionUrlMap).find(k => k.toLowerCase() === 'global');
-        if (globalKey && regionUrlMap[globalKey]) {
-          fetchKworbWeekly(regionUrlMap[globalKey]);
-        } else {
-          if (isMounted) setTrendingTracks([]);
-        }
-      }
-    } else {
-      if (isMounted) setTrendingTracks([]);
-    }
-    return () => { isMounted = false; };
-  }, [activeRegion, countryLoading, regionUrlMap, trendingCache]);
-
-  const handleViewChange = (view: 'home' | 'search') => {
-    setCurrentView(view);
-    if (view === 'home') {
-      clearResults();
-    }
+  const handleSelectChip = (chip: MoodChip) => {
+    setActiveChipId(chip.id);
+    void fetchMixForChip(chip, true);
   };
 
-  const handleSearchClick = () => {
-    router.push('/search');
+  const handleShuffleMoodChips = () => {
+    setMoodChips([HOME_CHIP, ...shuffleArray(MOOD_POOL)]);
   };
 
-  const handleSearchStart = () => {
-    setCurrentView('search');
+  const handleRerollMix = () => {
+    const activeChip = moodChips.find((c) => c.id === activeChipId) || HOME_CHIP;
+    void fetchMixForChip(activeChip, true);
   };
 
-  const saveFirstRunSetup = async () => {
-    setIsSavingSetup(true);
-    try {
-      await AsyncStorage.setItem(REGION_OVERRIDE_KEY, setupRegion);
-      await AsyncStorage.setItem(LANGUAGE_KEY, setupLanguage);
-      await AsyncStorage.setItem(FIRST_RUN_SETUP_KEY, '1');
-      await i18n.changeLanguage(setupLanguage);
-      setMode(setupTheme);
-      setRegionOverride(setupRegion);
-      setShowFirstRunSetup(false);
-    } catch (error) {
-      console.error('Failed to save first run setup:', error);
-    } finally {
-      setIsSavingSetup(false);
-    }
-  };
-
-  const handleHomeTrackSelect = React.useCallback(
-    (track: Track, trackList?: Track[], startIndex?: number) => {
-      handleTrackSelect(track, trackList, startIndex);
-      setRecentlyPlayedTracks((prev) => {
-        const withoutCurrent = prev.filter((item) => item.id.toString() !== track.id.toString());
-        return [track, ...withoutCurrent].slice(0, 30);
+  const handlePlayFromList = useCallback(
+    (track: Track, list: Track[], index: number) => {
+      handleTrackSelect(track, list, index);
+      setRecentTracks((prev) => {
+        const filtered = prev.filter((item) => String(item.id) !== String(track.id));
+        return [track, ...filtered].slice(0, 20);
       });
     },
     [handleTrackSelect]
   );
 
-  const handleShuffleLiked = React.useCallback(() => {
-    if (likedTracks.length > 0) {
-      const randomIndex = Math.floor(Math.random() * likedTracks.length);
-      handleHomeTrackSelect(likedTracks[randomIndex], likedTracks, randomIndex);
-    }
-  }, [likedTracks, handleHomeTrackSelect]);
-
-  const handleLibraryNav = React.useCallback(() => {
-    router.push('/library');
-  }, [router]);
-
-  const handleDownloadsNav = React.useCallback(() => {
-    router.push('/downloads');
-  }, [router]);
+  const carouselTracks = useMemo(() => {
+    if (recentTracks.length > 0) return recentTracks;
+    return likedTracks.slice(0, 12);
+  }, [recentTracks, likedTracks]);
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={theme.background} translucent={false} />
-      <TopBar
-        currentView={currentView}
-        onViewChange={handleViewChange}
-        onSearchClick={handleSearchClick}
-        onSearchStart={handleSearchStart}
-        searchState={searchState}
-      />
-      <View style={styles.mainContent}>
-        {currentView === 'home' ? (
-          <ScrollView
-            ref={scrollRef}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" backgroundColor="#000000" />
+
+      {/* Floating Liquid Glass Top Header */}
+      <View style={[styles.headerWrapper, { paddingTop: insets.top + 8 }]}>
+        <Animated.View style={[StyleSheet.absoluteFill, headerBlurStyle]} pointerEvents="none">
+          <BlurView intensity={55} tint="dark" style={StyleSheet.absoluteFill} />
+          <View style={styles.headerGlassTint} />
+        </Animated.View>
+
+        <View style={styles.topRow}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => handleSelectChip(HOME_CHIP)}
+            style={styles.brandGroup}
           >
-            <GreetingHeader />
-            <QuickActions
-              onShuffleLiked={handleShuffleLiked}
-              onDownloads={handleDownloadsNav}
-              onLibrary={handleLibraryNav}
-            />
+            <NMusicLogo />
+            <Text style={styles.brandTitle}>NMusic</Text>
+          </TouchableOpacity>
 
-            {trendingEnabled && (
-              <View>
-                <SectionHeader
-                  title={t('home.trending_in', { region: countryLoading ? '...' : (formattedActiveRegion || t('home.your_country')) })}
-                />
-                {trendingTracks.length > 0 ? (
-                  <HorizontalTrackList
-                    title=""
-                    tracks={trendingTracks}
-                    onTrackSelect={handleHomeTrackSelect}
-                    isPlaying={isPlaying}
-                    currentTrack={currentTrack}
-                  />
-                ) : (
-                  Object.keys(regionUrlMap).length > 0 && (
-                    <Text style={{ color: theme.textSecondary, textAlign: 'center', marginTop: 8, marginBottom: 16 }}>
-                      {t('home.loading_trending')}
-                    </Text>
-                  )
-                )}
-              </View>
-            )}
-
-            <View style={{ marginTop: 16 }}>
-              <SectionHeader title={t('home.liked_songs')} onSeeAll={handleLibraryNav} />
-              {likedTracks.length > 0 ? (
-                <HorizontalTrackList
-                  title=""
-                  tracks={likedTracks}
-                  onTrackSelect={handleHomeTrackSelect}
-                  isPlaying={isPlaying}
-                  currentTrack={currentTrack}
-                />
-              ) : (
-                <View style={[styles.emptyBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                  <Ionicons name="heart-outline" size={24} color={theme.textSecondary} />
-                  <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-                    {t('home.empty_liked')}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            <View style={{ marginTop: 16 }}>
-              <SectionHeader title={t('home.continue_listening')} />
-              {recentlyPlayedTracks.length > 0 ? (
-                <HorizontalTrackList
-                  title=""
-                  tracks={recentlyPlayedTracks.slice(0, 10)}
-                  onTrackSelect={handleHomeTrackSelect}
-                  isPlaying={isPlaying}
-                  currentTrack={currentTrack}
-                />
-              ) : (
-                <View style={[styles.emptyBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                  <Ionicons name="time-outline" size={24} color={theme.textSecondary} />
-                  <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-                    {t('home.empty_recent')}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            <View style={{ height: 140 }} />
-          </ScrollView>
-        ) : (
-          <></>
-        )}
-      </View>
-      <Modal visible={showFirstRunSetup} transparent animationType="fade">
-        <View style={styles.setupOverlay}>
-          <View style={[styles.setupCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.setupTitle, { color: theme.textPrimary }]}>{t('home.welcome_title')}</Text>
-            <Text style={[styles.setupSubtitle, { color: theme.textSecondary }]}>
-              {t('home.welcome_subtitle')}
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.push('/search')}
+            style={styles.searchPill}
+          >
+            <Ionicons name="search" size={15} color={COLORS.textSecondary} />
+            <Text style={styles.searchPillText} numberOfLines={1}>
+              Cari lagu, artis...
             </Text>
+          </TouchableOpacity>
+        </View>
 
-            <Text style={[styles.setupSectionTitle, { color: theme.textPrimary }]}>{t('settings.region')}</Text>
+        {/* Mood / Genre Chips Row */}
+        <View style={styles.chipsBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsScrollContent}
+          >
+            {moodChips.map((chip) => {
+              const selected = chip.id === activeChipId;
+              return (
+                <TouchableOpacity
+                  key={chip.id}
+                  activeOpacity={0.8}
+                  onPress={() => handleSelectChip(chip)}
+                  style={[styles.chip, selected && styles.chipSelected]}
+                >
+                  <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                    {chip.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+
             <TouchableOpacity
-              style={[styles.setupDropdownButton, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-              onPress={() => setIsRegionModalOpen(true)}
+              activeOpacity={0.75}
+              onPress={handleShuffleMoodChips}
+              accessibilityLabel="Acak urutan kategori suasana"
+              style={styles.shuffleChipsBtn}
             >
-              <Text style={[styles.setupDropdownButtonText, { color: theme.textPrimary }]}>
-                {setupRegion === 'auto' ? t('settings.auto') : setupRegion}
-              </Text>
-              <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
+              <Ionicons name="shuffle" size={15} color={COLORS.primary} />
             </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </View>
 
-            <Text style={[styles.setupSectionTitle, { color: theme.textPrimary }]}>{t('settings.language')}</Text>
-            <TouchableOpacity
-              style={[styles.setupDropdownButton, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-              onPress={() => setIsLanguageModalOpen(true)}
+      {/* Main Scroll Feed */}
+      <Animated.ScrollView
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: insets.top + 104, paddingBottom: currentTrack ? 165 : 105 },
+        ]}
+      >
+        {/* Dengarkan Lagi Carousel */}
+        {carouselTracks.length > 0 && (
+          <View style={styles.sectionBlock}>
+            <Text style={styles.sectionHeading}>Dengarkan Lagi</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.carouselContent}
             >
-              <Text style={[styles.setupDropdownButtonText, { color: theme.textPrimary }]}>
-                {languageOptions.find((option) => option.value === setupLanguage)?.label || 'English'}
-              </Text>
-              <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
-            </TouchableOpacity>
-
-            <Text style={[styles.setupSectionTitle, { color: theme.textPrimary }]}>{t('settings.theme')}</Text>
-            <View style={styles.setupRow}>
-              {[
-                { label: t('components.theme_light'), value: 'light' as ThemeMode },
-                { label: t('components.theme_dark'), value: 'dark' as ThemeMode },
-                { label: t('components.theme_auto'), value: 'auto' as ThemeMode },
-              ].map((themeOption) => {
-                const active = setupTheme === themeOption.value;
+              {carouselTracks.map((track, idx) => {
+                const isActive = currentTrack && String(currentTrack.id) === String(track.id);
                 return (
                   <TouchableOpacity
-                    key={`setup-theme-${themeOption.value}`}
-                    style={[
-                      styles.setupSegment,
-                      { borderColor: theme.border, backgroundColor: theme.surfaceElevated },
-                      active && { backgroundColor: theme.accent, borderColor: theme.accent },
-                    ]}
-                    onPress={() => setSetupTheme(themeOption.value)}
+                    key={`recent-${track.id}-${idx}`}
+                    activeOpacity={0.82}
+                    onPress={() => handlePlayFromList(track, carouselTracks, idx)}
+                    style={[styles.recentCard, isActive && styles.recentCardActive]}
                   >
-                    <Text style={[styles.setupSegmentText, { color: active ? '#fff' : theme.textSecondary }]}>{themeOption.label}</Text>
+                    <Image
+                      source={{ uri: getTrackArtwork(track) }}
+                      style={styles.recentArt}
+                      contentFit="cover"
+                      transition={200}
+                    />
+                    <Text
+                      style={[styles.recentTitle, isActive && { color: COLORS.secondaryText }]}
+                      numberOfLines={1}
+                    >
+                      {track.title}
+                    </Text>
+                    <Text style={styles.recentArtist} numberOfLines={1}>
+                      {track.artist}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
-            </View>
-
-            <TouchableOpacity
-              style={[styles.setupContinueButton, { backgroundColor: theme.accent }]}
-              onPress={saveFirstRunSetup}
-              disabled={isSavingSetup}
-            >
-              {isSavingSetup ? <ActivityIndicator color="#fff" /> : <Text style={styles.setupContinueText}>{t('home.continue')}</Text>}
-            </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
-      </Modal>
+        )}
 
-      <Modal
-        visible={isLanguageModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsLanguageModalOpen(false)}
-      >
-        <View style={styles.setupModalOverlay}>
-          <View style={[styles.setupLanguageModalCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.setupSectionTitle, { color: theme.textPrimary, marginBottom: 12 }]}>{t('settings.language')}</Text>
-            <FlatList
-              data={languageOptions}
-              keyExtractor={(item) => item.value}
-              renderItem={({ item }) => {
-                const active = setupLanguage === item.value;
-                return (
-                  <TouchableOpacity
-                    style={[
-                      styles.setupLanguageOptionRow,
-                      { borderColor: theme.border, backgroundColor: theme.surfaceElevated },
-                      active && { borderColor: theme.accent },
+        {/* Mix Untukmu Section Header + Acak Ulang */}
+        <View style={styles.mixHeaderRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.mixTitle} numberOfLines={1}>
+              {activeChipId === 'beranda' ? `Mix Untukmu · ${activeArtistLabel}` : `Mix · ${activeArtistLabel}`}
+            </Text>
+            <Text style={styles.mixSubtitle}>{mixTracks.length} Lagu</Text>
+          </View>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={handleRerollMix}
+            style={styles.rerollButton}
+          >
+            <Animated.View style={rerollIconStyle}>
+              <Ionicons name="refresh" size={14} color={COLORS.secondaryText} />
+            </Animated.View>
+            <Text style={styles.rerollText}>Acak Ulang</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Loading Skeleton or Tracklist */}
+        {isLoadingMix && mixTracks.length === 0 ? (
+          <View style={styles.skeletonList}>
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <View key={idx} style={styles.skeletonRow}>
+                <View style={styles.skeletonThumb} />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <View style={styles.skeletonLineLong} />
+                  <View style={styles.skeletonLineShort} />
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : mixTracks.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Ionicons name="musical-notes-outline" size={28} color={COLORS.textSecondary} />
+            <Text style={styles.emptyTitle}>Belum ada lagu dimuat</Text>
+            <Text style={styles.emptySub}>Ketuk Acak Ulang untuk memuat rekomendasi baru.</Text>
+          </View>
+        ) : (
+          <View style={styles.trackList}>
+            {mixTracks.map((track, idx) => {
+              const isMatch = currentTrack && String(currentTrack.id) === String(track.id);
+              const liked = isLiked(track.id);
+
+              return (
+                <Animated.View
+                  key={`mix-${track.id}-${idx}`}
+                  entering={FadeInDown.delay(Math.min(idx * 25, 250)).duration(240)}
+                >
+                  <Pressable
+                    onPress={() => handlePlayFromList(track, mixTracks, idx)}
+                    style={({ pressed }) => [
+                      styles.trackRow,
+                      isMatch && styles.trackRowActive,
+                      pressed && { opacity: 0.78 },
                     ]}
-                    onPress={() => {
-                      setSetupLanguage(item.value);
-                      setIsLanguageModalOpen(false);
-                    }}
                   >
-                    <View>
-                      <Text style={[styles.setupLanguageOptionTitle, { color: theme.textPrimary }]}>{item.label}</Text>
-                      <Text style={[styles.setupLanguageOptionSubtitle, { color: theme.textSecondary }]}>{item.nativeLabel}</Text>
+                    <View style={styles.trackIndexBox}>
+                      {isMatch ? (
+                        <EqualizerBars isPlaying={isPlaying} />
+                      ) : (
+                        <Text style={styles.trackIndexText}>{idx + 1}</Text>
+                      )}
                     </View>
-                    {active && <Ionicons name="checkmark-circle" size={18} color={theme.accent} />}
-                  </TouchableOpacity>
-                );
-              }}
-              ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            />
-            <TouchableOpacity style={styles.setupCancelButtonRow} onPress={() => setIsLanguageModalOpen(false)}>
-              <Text style={{ color: theme.textPrimary, fontSize: 15 }}>{t('common.close')}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
 
-      <Modal
-        visible={isRegionModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsRegionModalOpen(false)}
-      >
-        <View style={styles.setupModalOverlay}>
-          <View style={[styles.setupLanguageModalCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.setupSectionTitle, { color: theme.textPrimary, marginBottom: 12 }]}>{t('settings.region')}</Text>
-            <FlatList
-              data={['auto', ...Object.keys(regionUrlMap)]}
-              keyExtractor={(item) => item}
-              renderItem={({ item }) => {
-                const active = setupRegion === item;
-                const label = item === 'auto' ? t('settings.auto') : item;
-                return (
-                  <TouchableOpacity
-                    style={[
-                      styles.setupLanguageOptionRow,
-                      { borderColor: theme.border, backgroundColor: theme.surfaceElevated },
-                      active && { borderColor: theme.accent },
-                    ]}
-                    onPress={() => {
-                      setSetupRegion(item);
-                      setIsRegionModalOpen(false);
-                    }}
-                  >
-                    <Text style={[styles.setupLanguageOptionTitle, { color: theme.textPrimary }]}>{label}</Text>
-                    {active && <Ionicons name="checkmark-circle" size={18} color={theme.accent} />}
-                  </TouchableOpacity>
-                );
-              }}
-              ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            />
-            <TouchableOpacity style={styles.setupCancelButtonRow} onPress={() => setIsRegionModalOpen(false)}>
-              <Text style={{ color: theme.textPrimary, fontSize: 15 }}>{t('common.close')}</Text>
-            </TouchableOpacity>
+                    <Image
+                      source={{ uri: getTrackArtwork(track) }}
+                      style={styles.trackThumb}
+                      contentFit="cover"
+                      transition={180}
+                    />
+
+                    <View style={styles.trackInfo}>
+                      <Text
+                        style={[styles.trackTitle, isMatch && { color: COLORS.secondaryText }]}
+                        numberOfLines={1}
+                      >
+                        {track.title}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.trackArtist,
+                          isMatch && { color: 'rgba(221, 214, 254, 0.78)' },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {track.artist}
+                      </Text>
+                    </View>
+
+                    {track.duration > 0 && (
+                      <Text style={styles.trackDuration}>{formatDuration(track.duration)}</Text>
+                    )}
+
+                    <TouchableOpacity
+                      onPress={() => toggleLike(track)}
+                      hitSlop={10}
+                      style={styles.heartBtn}
+                    >
+                      <Ionicons
+                        name={liked ? 'heart' : 'heart-outline'}
+                        size={18}
+                        color={liked ? COLORS.rose : COLORS.textSecondary}
+                      />
+                    </TouchableOpacity>
+                  </Pressable>
+                </Animated.View>
+              );
+            })}
           </View>
-        </View>
-      </Modal>
-    </SafeAreaView>
+        )}
+
+        {isLoadingMix && mixTracks.length > 0 && (
+          <View style={styles.refreshingOverlay}>
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          </View>
+        )}
+      </Animated.ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
+    backgroundColor: COLORS.bg,
   },
-  mainContent: {
-    paddingTop: 10,
-    flex: 1,
+  headerWrapper: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 30,
+    paddingBottom: 8,
   },
-  setupOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
+  headerGlassTint: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(8, 8, 12, 0.68)',
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.glassBorder,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
+    gap: 12,
   },
-  setupCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
+  brandGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
   },
-  setupTitle: {
-    fontSize: 22,
+  logoBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 19,
     fontWeight: '800',
+    letterSpacing: -0.4,
   },
-  setupSubtitle: {
-    marginTop: 6,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  setupSectionTitle: {
-    marginTop: 14,
-    marginBottom: 8,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  setupWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  setupChip: {
-    borderWidth: 1,
-    borderRadius: 15,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  setupChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  setupRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  setupSegment: {
+  searchPill: {
     flex: 1,
+    maxWidth: 210,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.surfaceHigh,
     borderWidth: 1,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 40,
-  },
-  setupSegmentText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  setupDropdownButton: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderRadius: 12,
+    borderColor: COLORS.glassBorder,
     paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 7,
   },
-  setupDropdownButtonText: {
-    fontSize: 14,
+  searchPillText: {
+    color: COLORS.textSecondary,
+    fontSize: 12.5,
+    flex: 1,
+  },
+  chipsBar: {
+    marginTop: 10,
+  },
+  chipsScrollContent: {
+    paddingHorizontal: 16,
+    gap: 8,
+    alignItems: 'center',
+  },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: COLORS.surfaceHigh,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  chipSelected: {
+    backgroundColor: COLORS.secondaryContainer,
+    borderColor: COLORS.secondaryBorder,
+  },
+  chipText: {
+    color: COLORS.textSecondary,
+    fontSize: 12.5,
     fontWeight: '600',
   },
-  setupModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+  chipTextSelected: {
+    color: COLORS.secondaryText,
+    fontWeight: '700',
+  },
+  shuffleChipsBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceHigh,
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  scrollContent: {
     paddingHorizontal: 16,
   },
-  setupLanguageModalCard: {
-    width: '88%',
-    maxHeight: '70%',
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
+  sectionBlock: {
+    marginBottom: 22,
   },
-  setupLanguageOptionRow: {
+  sectionHeading: {
+    color: COLORS.textPrimary,
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    marginBottom: 10,
+  },
+  carouselContent: {
+    gap: 12,
+    paddingRight: 8,
+  },
+  recentCard: {
+    width: 124,
+    padding: 6,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceLow,
+  },
+  recentCardActive: {
+    backgroundColor: COLORS.secondaryContainer,
     borderWidth: 1,
+    borderColor: COLORS.secondaryBorder,
+  },
+  recentArt: {
+    width: '100%',
+    aspectRatio: 1,
     borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    backgroundColor: COLORS.surfaceHighest,
+    marginBottom: 8,
+  },
+  recentTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  recentArtist: {
+    color: COLORS.textSecondary,
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  mixHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 12,
   },
-  setupLanguageOptionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+  mixTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: -0.3,
   },
-  setupLanguageOptionSubtitle: {
+  mixSubtitle: {
+    color: COLORS.textSecondary,
     fontSize: 12,
     marginTop: 2,
   },
-  setupCancelButtonRow: {
+  rerollButton: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 12,
+    gap: 6,
+    paddingHorizontal: 13,
     paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: COLORS.secondaryContainer,
+    borderWidth: 1,
+    borderColor: COLORS.secondaryBorder,
   },
-  setupContinueButton: {
-    marginTop: 18,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 44,
-  },
-  setupContinueText: {
-    color: '#fff',
-    fontSize: 15,
+  rerollText: {
+    color: COLORS.secondaryText,
+    fontSize: 12,
     fontWeight: '700',
   },
-  scrollContent: {
-    paddingBottom: 22,
+  trackList: {
+    gap: 6,
   },
-  emptyBox: {
-    marginHorizontal: 16,
-    borderRadius: 14,
-    paddingVertical: 18,
-    paddingHorizontal: 14,
+  trackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceLow,
+  },
+  trackRowActive: {
+    backgroundColor: COLORS.secondaryContainer,
     borderWidth: 1,
+    borderColor: COLORS.secondaryBorder,
+  },
+  trackIndexBox: {
+    width: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackIndexText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  eqContainer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 2,
+    height: 14,
+  },
+  eqBar: {
+    width: 2.5,
+    borderRadius: 2,
+    backgroundColor: COLORS.primary,
+  },
+  trackThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 11,
+    backgroundColor: COLORS.surfaceHighest,
+  },
+  trackInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  trackTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  trackArtist: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  trackDuration: {
+    color: COLORS.textSecondary,
+    fontSize: 11.5,
+  },
+  heartBtn: {
+    padding: 6,
+  },
+  skeletonList: {
+    gap: 8,
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 10,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceLow,
+  },
+  skeletonThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 11,
+    backgroundColor: COLORS.surfaceHighest,
+  },
+  skeletonLineLong: {
+    width: '68%',
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceHighest,
+  },
+  skeletonLineShort: {
+    width: '40%',
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.surfaceHigh,
+  },
+  emptyCard: {
+    paddingVertical: 32,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    backgroundColor: COLORS.surfaceLow,
     alignItems: 'center',
   },
-  emptyText: {
-    marginTop: 8,
-    fontSize: 13,
+  emptyTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  emptySub: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  refreshingOverlay: {
+    marginTop: 12,
+    alignItems: 'center',
   },
 });

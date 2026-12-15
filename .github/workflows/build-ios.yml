@@ -13,8 +13,8 @@ jobs:
     env:
       CI: "1"
       NODE_ENV: "production"
-      APP_NAME: "OpenSpot"
-      SCHEME_NAME: "OpenSpot"
+      APP_NAME: "NMusic"
+      SCHEME_NAME: "NMusic"
       EXPO_PUBLIC_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_API_BASE_URL }}
       EXPO_PUBLIC_YT_API_INSTANCES: ${{ secrets.EXPO_PUBLIC_YT_API_INSTANCES }}
 
@@ -53,11 +53,24 @@ jobs:
       - name: Reinstall dependencies
         run: npm install
 
+      - name: Ensure react-native-svg is installed
+        run: npx expo install react-native-svg
+
       - name: Create eas.json from secret
-        run: printf '%s' '${{ secrets.EAS_JSON_CONTENT }}' > eas.json
+        run: |
+          if [ -n '${{ secrets.EAS_JSON_CONTENT }}' ]; then
+            printf '%s' '${{ secrets.EAS_JSON_CONTENT }}' > eas.json
+          else
+            printf '{}' > eas.json
+          fi
 
       - name: Create .env from secret
-        run: printf '%s' '${{ secrets.DOT_ENV_CONTENT }}' > .env
+        run: |
+          if [ -n '${{ secrets.DOT_ENV_CONTENT }}' ]; then
+            printf '%s' '${{ secrets.DOT_ENV_CONTENT }}' > .env
+          else
+            touch .env
+          fi
 
       - name: Prebuild iOS
         run: npx expo prebuild --platform ios --clean
@@ -92,7 +105,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath build/OpenSpot.xcarchive \
+            -archivePath build/$APP_NAME.xcarchive \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -103,7 +116,7 @@ jobs:
 
       - name: Verify bundle inside app
         run: |
-          APP_PATH=$(find ios/build/OpenSpot.xcarchive/Products/Applications -name "*.app" | head -1)
+          APP_PATH=$(find ios/build/$APP_NAME.xcarchive/Products/Applications -name "*.app" | head -1)
           echo "App: $APP_PATH"
           if [ ! -f "$APP_PATH/main.jsbundle" ]; then
             echo "Copiando bundle manualmente..."
@@ -114,14 +127,14 @@ jobs:
       - name: Package IPA
         run: |
           cd ios
-          APP_PATH=$(find build/OpenSpot.xcarchive/Products/Applications -name "*.app" | head -1)
+          APP_PATH=$(find build/$APP_NAME.xcarchive/Products/Applications -name "*.app" | head -1)
           mkdir -p build/Payload
           cp -r "$APP_PATH" build/Payload/
           cd build
-          zip -r OpenSpot.ipa Payload
+          zip -r NMusic.ipa Payload
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpenSpot-IPA
-          path: openspot-mobile/ios/build/OpenSpot.ipa
+          name: NMusic-IPA
+          path: openspot-mobile/ios/build/NMusic.ipa

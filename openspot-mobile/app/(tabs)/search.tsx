@@ -16,7 +16,7 @@ export default function SearchScreen() {
   const { handleTrackSelect, musicQueue, isPlaying, currentTrack } = useContext(MusicPlayerContext);
   const colorScheme = useColorScheme();
   const isDark = colorScheme !== 'light';
-  const background = isDark ? '#050505' : '#f5efe6';
+  const background = isDark ? '#000000' : '#f5efe6';
   const params = useLocalSearchParams();
   const lastQRef = useRef<string | undefined>(undefined);
 
@@ -38,8 +38,12 @@ export default function SearchScreen() {
   }, [params.q, params.type, setQuery, setSearchType, searchTracks]);
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: background }]}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={background} translucent={false} />
+    <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: background }]}>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={background}
+        translucent={false}
+      />
       <TopBar
         currentView="search"
         onViewChange={() => {}}
@@ -66,7 +70,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   mainContent: {
-    paddingTop: 16,
+    paddingTop: 12,
     flex: 1,
     paddingHorizontal: 2,
   },

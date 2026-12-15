@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,33 +9,35 @@ import {
   StatusBar,
   Alert,
   Animated,
-  Easing,
-  AppState,
+  ScrollView,
   useWindowDimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Slider } from '@sharcoux/slider';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { FlatList, GestureHandlerRootView } from 'react-native-gesture-handler';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { Track } from '../types/music';
 import { useLikedSongs } from '../hooks/useLikedSongs';
 import { PlaylistStorage, Playlist } from '@/lib/playlist-storage';
 import { DownloadButton } from './DownloadButton';
-import { useColorScheme } from '@/hooks/useColorScheme';
+import { WavyScrubber } from './WavyScrubber';
+import { MusicAPI } from '@/lib/music-api';
 import { useTranslation } from 'react-i18next';
 import TrackPlayer, { RepeatMode } from 'react-native-track-player';
 
-const ROTATING_COVER_KEY = 'openspot_rotating_cover_v1';
-
-const ANIMATION_DURATION = 500;
 const SUCCESS_TOAST_DURATION = 2000;
 const TABLET_BREAKPOINT = 768;
+
+type NPSubtab = 'queue' | 'lyrics';
+
+interface SyncedLyricLine {
+  timeSec: number;
+  text: string;
+}
 
 const decodeHtmlEntities = (text: string): string => {
   if (!text) return '';
@@ -52,11 +54,37 @@ const decodeHtmlEntities = (text: string): string => {
 };
 
 const formatTime = (millis: number): string => {
-  const totalSeconds = Math.floor(millis / 1000);
+  const safeMillis = Math.max(0, millis || 0);
+  const totalSeconds = Math.floor(safeMillis / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 };
+
+function parseLrcLyrics(lrc: string): SyncedLyricLine[] {
+  if (!lrc) return [];
+  const lines = lrc.split('\n');
+  const parsed: SyncedLyricLine[] = [];
+  const regex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+
+  for (const raw of lines) {
+    const matches = [...raw.matchAll(regex)];
+    if (matches.length === 0) continue;
+    const text = raw.replace(regex, '').trim();
+    if (!text) continue;
+    for (const m of matches) {
+      const min = parseInt(m[1], 10) || 0;
+      const sec = parseInt(m[2], 10) || 0;
+      const msRaw = m[3] ? m[3].padEnd(3, '0').slice(0, 3) : '0';
+      const ms = parseInt(msRaw, 10) || 0;
+      parsed.push({
+        timeSec: min * 60 + sec + ms / 1000,
+        text,
+      });
+    }
+  }
+  return parsed.sort((a, b) => a.timeSec - b.timeSec);
+}
 
 interface FullScreenPlayerProps {
   isOpen: boolean;
@@ -74,6 +102,7 @@ interface FullScreenPlayerProps {
   onNext: () => void;
   onPrevious: () => void;
   onShuffle: () => void;
+  onShare?: () => void;
   musicQueue?: any;
   onQueueToggle?: () => void;
   onPlaylistsUpdated?: () => void;
@@ -88,13 +117,10 @@ export function FullScreenPlayer({
   position,
   duration,
   onSeek,
-  volume,
-  onVolumeChange,
-  isMuted,
-  onMuteToggle,
   onNext,
   onPrevious,
   onShuffle,
+  onShare,
   musicQueue,
   onQueueToggle,
   onPlaylistsUpdated,
@@ -104,69 +130,27 @@ export function FullScreenPlayer({
   const isTablet = windowWidth >= TABLET_BREAKPOINT;
   const isLandscape = windowWidth > windowHeight;
 
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme !== 'light';
   const { isLiked, toggleLike } = useLikedSongs();
   const { t } = useTranslation();
 
-  const theme = useMemo(
-    () => ({
-      base: isDark ? '#0a0a0f' : '#f0ebe3',
-      glass: isDark ? 'rgba(30,30,45,0.85)' : 'rgba(200,195,185,0.6)',
-      glassBorder: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.15)',
-      textPrimary: isDark ? '#ffffff' : '#1e1e2a',
-      textSecondary: isDark ? 'rgba(255,255,255,0.65)' : 'rgba(0,0,0,0.7)',
-      accent: '#1DB954',
-      accentGlow: isDark ? 'rgba(29,185,84,0.3)' : 'rgba(29,185,84,0.15)',
-      track: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.12)',
-      icon: isDark ? '#ffffff' : '#1e1e2a',
-      shadow: isDark ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.1)',
-      danger: '#FF3B30',
-    }),
-    [isDark]
-  );
-
-  const [isSeeking, setIsSeeking] = useState(false);
-  const [seekPosition, setSeekPosition] = useState(0);
+  const [activeSubtab, setActiveSubtab] = useState<NPSubtab>('queue');
   const [showAddModal, setShowAddModal] = useState(false);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [addSuccess, setAddSuccess] = useState(false);
-
   const [repeatMode, setRepeatMode] = useState<RepeatMode>(RepeatMode.Off);
-  const [rotatingCover, setRotatingCover] = useState<boolean>(true);
 
-  const albumScaleAnim = useRef(new Animated.Value(1)).current;
+  const [syncedLyrics, setSyncedLyrics] = useState<SyncedLyricLine[]>([]);
+  const [plainLyrics, setPlainLyrics] = useState<string>('');
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+
   const likeScaleAnim = useRef(new Animated.Value(1)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const rotateAnim = useRef(new Animated.Value(0)).current;
-  const rotationLoop = useRef<Animated.CompositeAnimation | null>(null);
-
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastType, setToastType] = useState<'success' | 'error' | null>(null);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const startRotation = useCallback(() => {
-    if (rotationLoop.current) return;
-
-    rotationLoop.current = Animated.loop(
-      Animated.timing(rotateAnim, {
-        toValue: 360,
-        duration: 20000,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    );
-    rotationLoop.current.start();
-  }, [rotateAnim]);
-
-  const stopRotation = useCallback(() => {
-    rotationLoop.current?.stop();
-    rotationLoop.current = null;
-    rotateAnim.setValue(0);
-  }, [rotateAnim]);
 
   useEffect(() => {
     if (!track) return;
@@ -174,70 +158,62 @@ export function FullScreenPlayer({
       const pls = await PlaylistStorage.getPlaylists();
       setPlaylists(pls);
       const preSel = pls
-        .filter(pl => pl.trackIds.includes(track.id.toString()))
-        .map(pl => pl.name);
+        .filter((pl) => pl.trackIds.includes(track.id.toString()))
+        .map((pl) => pl.name);
       setSelected(preSel);
     };
-    loadPlaylists();
+    void loadPlaylists();
   }, [track]);
 
   useEffect(() => {
-    stopRotation();
-    if (isPlaying && rotatingCover) {
-      rotationLoop.current = null;
-      startRotation();
-    }
-  }, [isPlaying, rotatingCover, startRotation, stopRotation]);
+    if (!track) return;
+    const controller = new AbortController();
+    setSyncedLyrics([]);
+    setPlainLyrics('');
+    setLyricsLoading(true);
+
+    const cleanTitle = decodeHtmlEntities(track.title)
+      .replace(/\(.*?\)|\[.*?\]/g, '')
+      .trim();
+    const cleanArtist = decodeHtmlEntities(track.artist).split(',')[0].trim();
+
+    const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(
+      cleanTitle
+    )}&artist_name=${encodeURIComponent(cleanArtist)}`;
+
+    fetch(url, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data?.syncedLyrics) {
+          setSyncedLyrics(parseLrcLyrics(data.syncedLyrics));
+        }
+        if (data?.plainLyrics) {
+          setPlainLyrics(data.plainLyrics);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLyricsLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [track?.id, track?.title, track?.artist]);
 
   useEffect(() => {
     if (isOpen) {
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: ANIMATION_DURATION,
+        duration: 280,
         useNativeDriver: true,
       }).start();
       TrackPlayer.getRepeatMode().then(setRepeatMode).catch(() => {});
-      AsyncStorage.getItem(ROTATING_COVER_KEY).then((stored) => {
-        const enabled = stored !== null ? stored === 'true' : true;
-        setRotatingCover(enabled);
-        if (enabled && isPlaying) {
-          rotationLoop.current = null;
-          startRotation();
-        }
-      }).catch(() => {});
     } else {
       fadeAnim.setValue(0);
     }
-  }, [isOpen, fadeAnim, isPlaying, startRotation, rotationLoop]);
-
-  useEffect(() => {
-    let animation: Animated.CompositeAnimation | null = null;
-
-    if (isPlaying) {
-      animation = Animated.loop(
-        Animated.sequence([
-          Animated.timing(albumScaleAnim, {
-            toValue: 1.02,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(albumScaleAnim, {
-            toValue: 1,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-        ])
-      );
-      animation.start();
-    } else {
-      albumScaleAnim.stopAnimation();
-      albumScaleAnim.setValue(1);
-    }
-
-    return () => {
-      if (animation) animation.stop();
-    };
-  }, [isPlaying, albumScaleAnim]);
+  }, [isOpen, fadeAnim]);
 
   useEffect(() => {
     return () => {
@@ -245,47 +221,6 @@ export function FullScreenPlayer({
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    const loadRotatingCover = async () => {
-      try {
-        const stored = await AsyncStorage.getItem(ROTATING_COVER_KEY);
-        if (stored !== null) {
-          setRotatingCover(stored === 'true');
-        }
-      } catch (error) {
-        console.error('Failed to load rotating cover setting:', error);
-      }
-    };
-    loadRotatingCover();
-  }, []);
-
-  useEffect(() => {
-    if (isPlaying && rotatingCover) {
-      startRotation();
-    } else {
-      stopRotation();
-    }
-  }, [isPlaying, rotatingCover, startRotation, stopRotation]);
-
-  useEffect(() => {
-    const handleAppStateChange = (nextAppState: string) => {
-      if (nextAppState === 'active' && isPlaying && rotatingCover) {
-        rotationLoop.current = null;
-        startRotation();
-      }
-    };
-
-    const subscription = AppState.addEventListener('change', handleAppStateChange);
-    return () => {
-      subscription.remove();
-    };
-  }, [isPlaying, rotatingCover, startRotation]);
-
-  const spin = rotateAnim.interpolate({
-    inputRange: [0, 360],
-    outputRange: ['0deg', '360deg'],
-  });
 
   const handleClose = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -313,13 +248,13 @@ export function FullScreenPlayer({
 
     Animated.sequence([
       Animated.timing(likeScaleAnim, {
-        toValue: 1.3,
-        duration: 150,
+        toValue: 1.28,
+        duration: 140,
         useNativeDriver: true,
       }),
       Animated.timing(likeScaleAnim, {
         toValue: 1,
-        duration: 150,
+        duration: 140,
         useNativeDriver: true,
       }),
     ]).start();
@@ -332,33 +267,23 @@ export function FullScreenPlayer({
     onShuffle();
   }, [onShuffle]);
 
-  const handleQueueToggle = useCallback(() => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    onQueueToggle?.();
-  }, [onQueueToggle]);
-
   const handleArtistPress = useCallback(() => {
+    if (!track) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     onClose();
     router.push({
       pathname: '/search',
-      params: { q: track.artist, type: 'artist' }
+      params: { q: track.artist, type: 'artist' },
     });
-  }, [router, track?.artist, onClose]);
+  }, [router, track, onClose]);
 
-  const handleSliderStart = useCallback(() => {
-    setIsSeeking(true);
-    setSeekPosition(position);
-  }, [position]);
-
-  const handleSliderChange = useCallback((value: number) => {
-    setSeekPosition(value);
-  }, []);
-
-  const handleSliderComplete = useCallback((value: number) => {
-    onSeek(value);
-    setIsSeeking(false);
-  }, [onSeek]);
+  const handleSeekPct = useCallback(
+    (pct: number) => {
+      if (duration <= 0) return;
+      onSeek((pct / 100) * duration);
+    },
+    [duration, onSeek]
+  );
 
   const handleRepeatToggle = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -372,18 +297,12 @@ export function FullScreenPlayer({
     try {
       await TrackPlayer.setRepeatMode(newMode);
       setRepeatMode(newMode);
-    } catch (_e) {
-      console.debug('TrackPlayer not ready, repeat mode change ignored', _e);
-    }
-  }, [repeatMode]);
-
-  const getRepeatIcon = useCallback(() => {
-    return repeatMode !== RepeatMode.Off ? 'repeat' : 'repeat-outline';
+    } catch {}
   }, [repeatMode]);
 
   const toggleSelect = useCallback((name: string) => {
-    setSelected(prev =>
-      prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]
+    setSelected((prev) =>
+      prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]
     );
   }, []);
 
@@ -392,15 +311,12 @@ export function FullScreenPlayer({
     setAdding(true);
     try {
       await PlaylistStorage.addTrackToPlaylists(track, selected);
-
       const toRemove = playlists.filter(
-        pl => !selected.includes(pl.name) && pl.trackIds.includes(track.id.toString())
+        (pl) => !selected.includes(pl.name) && pl.trackIds.includes(track.id.toString())
       );
-
       for (const pl of toRemove) {
         await PlaylistStorage.removeTrackFromPlaylist(track.id.toString(), pl.name);
       }
-
       setAddSuccess(true);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
@@ -411,17 +327,15 @@ export function FullScreenPlayer({
       }, SUCCESS_TOAST_DURATION);
 
       onPlaylistsUpdated?.();
-
       const updated = await PlaylistStorage.getPlaylists();
       setPlaylists(updated);
       const newSelected = updated
-        .filter(pl => pl.trackIds.includes(track.id.toString()))
-        .map(pl => pl.name);
+        .filter((pl) => pl.trackIds.includes(track.id.toString()))
+        .map((pl) => pl.name);
       setSelected(newSelected);
-    } catch (_e) {
+    } catch {
       Alert.alert(t('components.error'), t('components.playlist_update_failed'));
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      console.error(_e);
     } finally {
       setAdding(false);
     }
@@ -433,8 +347,8 @@ export function FullScreenPlayer({
     const pls = await PlaylistStorage.getPlaylists();
     setPlaylists(pls);
     const preSel = pls
-      .filter(pl => pl.trackIds.includes(track.id.toString()))
-      .map(pl => pl.name);
+      .filter((pl) => pl.trackIds.includes(track.id.toString()))
+      .map((pl) => pl.name);
     setSelected(preSel);
     setShowAddModal(true);
   }, [track]);
@@ -442,7 +356,6 @@ export function FullScreenPlayer({
   const showToast = useCallback((message: string, type: 'success' | 'error') => {
     setToastMessage(message);
     setToastType(type);
-
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     toastTimeoutRef.current = setTimeout(() => {
       setToastMessage(null);
@@ -452,19 +365,45 @@ export function FullScreenPlayer({
 
   if (!track) return null;
 
-  const displayedPosition = isSeeking ? seekPosition : position;
+  const progressPct =
+    duration > 0 ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0;
+  const remainingMillis = Math.max(0, duration - position);
+  const currentSec = position / 1000;
 
-  const availablePlaylists = playlists.filter(p => p.name !== 'offline');
+  let activeLyricIndex = -1;
+  for (let i = 0; i < syncedLyrics.length; i++) {
+    if (syncedLyrics[i].timeSec <= currentSec + 0.25) {
+      activeLyricIndex = i;
+    } else {
+      break;
+    }
+  }
+
+  const queueTracks: Track[] = musicQueue?.tracks || [track];
+  const currentQueueIndex: number =
+    typeof musicQueue?.currentIndex === 'number' ? musicQueue.currentIndex : 0;
+
+  const availablePlaylists = playlists.filter((p) => p.name !== 'offline');
   const hasPlaylists = availablePlaylists.length > 0;
   const hasSelection = selected.length > 0;
 
-  const albumSize = isLandscape
-    ? isTablet
-      ? Math.min(windowHeight * 0.55, 320)
-      : Math.min(windowHeight * 0.5, 220)
+  const coverUri =
+    (track as any).offlineThumbUri ||
+    track.images?.large ||
+    MusicAPI.getOptimalImage(track.images);
+
+  const isOfflineTrack = Boolean((track as any).offlineUri || (track as any).isOffline);
+  const sourceLabel = isOfflineTrack
+    ? 'Offline Storage'
+    : track.provider === 'ytmusic'
+      ? 'YT Music Stream'
+      : 'Hi-Res Stream';
+
+  const heroHeight = isLandscape
+    ? Math.min(windowHeight * 0.56, 250)
     : isTablet
-      ? Math.min(windowWidth * 0.5, 380)
-      : windowWidth * 0.68;
+      ? Math.min(windowHeight * 0.42, 360)
+      : Math.min(windowHeight * 0.37, 315);
 
   const PlaylistModal = (
     <Modal
@@ -473,91 +412,71 @@ export function FullScreenPlayer({
       animationType="fade"
       onRequestClose={() => setShowAddModal(false)}
     >
-      <BlurView intensity={40} tint={isDark ? 'dark' : 'light'} style={styles.modalOverlay}>
-        <View style={[styles.modalBox, { backgroundColor: isDark ? '#1c1c24' : '#fff' }]}>
-          <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
-            {t('components.add_to_playlist') || 'Add to Playlist'}
+      <BlurView intensity={55} tint="dark" style={styles.modalOverlay}>
+        <View style={styles.modalBox}>
+          <Text style={styles.modalTitle}>
+            {t('components.add_to_playlist') || 'Tambah ke Playlist'}
           </Text>
           {hasPlaylists ? (
             <FlatList
               data={availablePlaylists}
-              keyExtractor={item => item.name}
-              style={{ width: '100%', maxHeight: 300 }}
+              keyExtractor={(item) => item.name}
+              style={{ width: '100%', maxHeight: 280 }}
               renderItem={({ item }) => (
                 <TouchableOpacity
-                  style={[styles.modalItem, { backgroundColor: theme.glass }]}
+                  style={styles.modalItem}
                   onPress={() => toggleSelect(item.name)}
                 >
                   <Ionicons
                     name={selected.includes(item.name) ? 'checkbox' : 'square-outline'}
                     size={22}
-                    color={selected.includes(item.name) ? theme.accent : theme.textSecondary}
+                    color={selected.includes(item.name) ? '#A78BFA' : '#9CA3AF'}
                   />
-                  <Text style={{ color: theme.textPrimary, marginLeft: 12 }}>
-                    {item.name}
-                  </Text>
+                  <Text style={styles.modalItemText}>{item.name}</Text>
                 </TouchableOpacity>
               )}
             />
           ) : (
             <View style={styles.emptyPlaylistContainer}>
-              <Ionicons name="musical-notes" size={48} color={theme.textSecondary} />
-              <Text style={[styles.emptyPlaylistText, { color: theme.textSecondary }]}>
-                {t('components.no_playlists_yet') || 'Go to library and create your first playlist'}
+              <Ionicons name="musical-notes" size={44} color="#9CA3AF" />
+              <Text style={styles.emptyPlaylistText}>
+                {t('components.no_playlists_yet') ||
+                  'Buka tab Koleksi untuk membuat playlist pertamamu'}
               </Text>
             </View>
           )}
           <TouchableOpacity
             style={[
               styles.modalButton,
-              { backgroundColor: hasSelection ? theme.accent : theme.track },
-              (!hasSelection || adding) && styles.modalButtonDisabled,
+              { backgroundColor: hasSelection ? '#8B5CF6' : '#262636' },
+              (!hasSelection || adding) && { opacity: 0.55 },
             ]}
             onPress={handleAddToPlaylist}
             disabled={!hasSelection || adding}
           >
-            <Text style={{ color: '#fff', fontWeight: 'bold' }}>
-              {adding ? (t('components.updating') || 'Updating...') : (t('components.update') || 'Update')}
+            <Text style={styles.modalButtonText}>
+              {adding
+                ? t('components.updating') || 'Menyimpan...'
+                : t('components.update') || 'Simpan'}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.modalCancel}
             onPress={() => setShowAddModal(false)}
           >
-            <Text style={[styles.modalCancelText, { color: theme.textPrimary }]}>
-              {t('components.cancel') || 'Cancel'}
+            <Text style={styles.modalCancelText}>
+              {t('components.cancel') || 'Batal'}
             </Text>
           </TouchableOpacity>
           {addSuccess && (
-            <Text style={{ color: theme.accent, marginTop: 10 }}>
-              {t('components.added_to_playlist') || 'Playlists updated!'}
+            <Text style={styles.modalSuccessText}>
+              {t('components.added_to_playlist') || 'Playlist diperbarui!'}
             </Text>
           )}
         </View>
       </BlurView>
     </Modal>
   );
-
-  const Toast = (() => {
-    if (!toastMessage) return null;
-    const isSuccess = toastType === 'success';
-    return (
-      <Animated.View
-        style={[
-          styles.toastContainer,
-          { backgroundColor: isSuccess ? theme.accent : theme.danger, opacity: fadeAnim },
-        ]}
-      >
-        <Ionicons
-          name={isSuccess ? 'checkmark-circle' : 'alert-circle'}
-          size={24}
-          color="#fff"
-          style={styles.toastIcon}
-        />
-        <Text style={styles.toastText}>{toastMessage}</Text>
-      </Animated.View>
-    );
-  })();
 
   return (
     <Modal
@@ -566,276 +485,413 @@ export function FullScreenPlayer({
       presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <SafeAreaView style={[styles.container, { backgroundColor: theme.base }]}>
-          <StatusBar
-            barStyle={isDark ? 'light-content' : 'dark-content'}
-            backgroundColor="transparent"
-            translucent
-          />
+      <GestureHandlerRootView style={styles.root}>
+        <SafeAreaView style={styles.container}>
+          <StatusBar barStyle="light-content" backgroundColor="#000000" translucent />
 
-          {Toast}
-
-          <View style={styles.backgroundContainer}>
+          {/* Ambient Blurred Artwork Backdrop */}
+          <View style={styles.ambientContainer} pointerEvents="none">
             <Image
-              source={{ uri: (track as any).offlineThumbUri || track.images.large }}
-              style={styles.backgroundImage}
+              source={{ uri: coverUri }}
+              style={styles.ambientImage}
               contentFit="cover"
             />
-            <BlurView intensity={100} tint={isDark ? 'dark' : 'light'} style={styles.blurOverlay} />
+            <BlurView intensity={95} tint="dark" style={StyleSheet.absoluteFill} />
             <LinearGradient
-              colors={
-                isDark
-                  ? ['rgba(0,0,0,0.4)', 'rgba(0,0,0,0.7)', 'rgba(0,0,0,0.95)']
-                  : ['rgba(245,239,230,0.3)', 'rgba(245,239,230,0.6)', '#fdf5ed']
-              }
-              style={styles.gradient}
+              colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0.88)', '#000000']}
+              locations={[0, 0.48, 0.85]}
+              style={StyleSheet.absoluteFill}
             />
           </View>
 
-          <Animated.View style={[styles.mainContent, { opacity: fadeAnim }]}>
-            {/* Header */}
-            <View style={styles.header}>
-              <TouchableOpacity
-                onPress={handleClose}
-                style={[styles.headerButton, { backgroundColor: theme.glass }]}
-              >
-                <Ionicons name="chevron-down" size={24} color={theme.icon} />
-              </TouchableOpacity>
-              <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
-                {t('player.now_playing') || 'Now Playing'}
-              </Text>
-              <View style={styles.headerButtonSpacer} />
+          {toastMessage && (
+            <View
+              style={[
+                styles.toastContainer,
+                { backgroundColor: toastType === 'error' ? '#E11D48' : '#7C3AED' },
+              ]}
+            >
+              <Ionicons
+                name={toastType === 'error' ? 'alert-circle' : 'checkmark-circle'}
+                size={20}
+                color="#fff"
+                style={{ marginRight: 8 }}
+              />
+              <Text style={styles.toastText}>{toastMessage}</Text>
             </View>
+          )}
 
-            {/* --- FIX 3: Landscape layout — explicit sizing so artwork & slider are always visible --- */}
-            <View style={[
-              styles.content,
-              isLandscape ? styles.contentLandscape : styles.contentPortrait,
-            ]}>
-              {/* Album Art */}
-              <View style={[
-                styles.albumArtContainer,
-                isLandscape && { width: albumSize, height: albumSize, marginBottom: 0, flexShrink: 0 },
-              ]}>
-                <Animated.View
-                  style={[
-                    {
-                      borderRadius: 24,
-                      padding: 4,
-                      width: albumSize,
-                      height: albumSize,
-                    },
-                    { transform: [{ scale: albumScaleAnim }] },
-                  ]}
+          <Animated.View style={[styles.mainContent, { opacity: fadeAnim }]}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[
+                styles.scrollContent,
+                isLandscape && styles.scrollContentLandscape,
+              ]}
+            >
+              {/* iOS 27 Apple-Fade Full-Bleed Hero Artwork */}
+              <View
+                style={[
+                  styles.heroWrapper,
+                  { height: heroHeight },
+                  isLandscape && styles.heroWrapperLandscape,
+                ]}
+              >
+                <Image
+                  source={{ uri: coverUri }}
+                  style={styles.heroImage}
+                  contentFit="cover"
+                />
+
+                {/* Top Scrim for Floating Glass Controls */}
+                <LinearGradient
+                  colors={['rgba(0,0,0,0.58)', 'rgba(0,0,0,0.18)', 'transparent']}
+                  style={styles.heroTopScrim}
+                />
+
+                {/* Bottom Dissolve into Pitch-Black #000000 */}
+                <LinearGradient
+                  colors={['transparent', 'rgba(0,0,0,0.68)', '#000000']}
+                  locations={[0.1, 0.68, 1]}
+                  style={styles.heroBottomFade}
+                />
+
+                {/* Top Drag Handle */}
+                <TouchableOpacity
+                  onPress={handleClose}
+                  activeOpacity={0.7}
+                  style={styles.dragHandleTouch}
                 >
-                  <View style={styles.albumArtShadowRing} />
-                  <Animated.View
-                    style={[
-                      styles.albumArtGlass,
-                      rotatingCover && { transform: [{ rotate: spin }] },
-                    ]}
+                  <View style={styles.dragHandleBar} />
+                </TouchableOpacity>
+
+                {/* Floating iOS 27 Glass Header Bar */}
+                <View style={styles.floatingHeaderRow}>
+                  <TouchableOpacity
+                    onPress={handleClose}
+                    activeOpacity={0.8}
+                    style={styles.glassCircleBtn}
                   >
-                    <Image
-                      source={{ uri: (track as any).offlineThumbUri || track.images.large }}
-                      style={styles.albumArt}
-                      contentFit="cover"
+                    <BlurView intensity={45} tint="dark" style={StyleSheet.absoluteFill} />
+                    <Ionicons name="chevron-down" size={21} color="#FFFFFF" />
+                  </TouchableOpacity>
+
+                  {/* Grouped iOS 27 Glass Action Pill */}
+                  <View style={styles.glassActionPill}>
+                    <BlurView intensity={45} tint="dark" style={StyleSheet.absoluteFill} />
+
+                    <Animated.View style={{ transform: [{ scale: likeScaleAnim }] }}>
+                      <TouchableOpacity
+                        onPress={handleLike}
+                        activeOpacity={0.75}
+                        style={styles.pillIconBtn}
+                      >
+                        <Ionicons
+                          name={isLiked(track.id) ? 'heart' : 'heart-outline'}
+                          size={18}
+                          color={isLiked(track.id) ? '#FB7185' : '#FFFFFF'}
+                        />
+                      </TouchableOpacity>
+                    </Animated.View>
+
+                    <TouchableOpacity
+                      onPress={openPlaylistModal}
+                      activeOpacity={0.75}
+                      style={styles.pillIconBtn}
+                    >
+                      <Ionicons name="add-circle-outline" size={19} color="#FFFFFF" />
+                    </TouchableOpacity>
+
+                    <DownloadButton
+                      track={track}
+                      style={styles.pillIconBtn}
+                      iconColor="#FFFFFF"
+                      accentColor="#A78BFA"
+                      showNotification={showToast}
+                      iconSize={18}
+                      showText={false}
                     />
-                  </Animated.View>
-                </Animated.View>
+
+                    {onShare && (
+                      <TouchableOpacity
+                        onPress={onShare}
+                        activeOpacity={0.75}
+                        style={styles.pillIconBtn}
+                      >
+                        <Ionicons name="share-outline" size={18} color="#FFFFFF" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
               </View>
 
-              {/* Right panel: info + controls */}
-              <View style={[
-                styles.rightPanel,
-                isLandscape && styles.rightPanelLandscape,
-              ]}>
-                {/* Track info */}
-                <View style={[styles.trackInfo, isLandscape && styles.trackInfoLandscape]}>
-                  <Text
-                    style={[
-                      styles.trackTitle,
-                      isLandscape && styles.trackTitleLandscape,
-                      { color: theme.textPrimary },
-                    ]}
-                    numberOfLines={1}
-                  >
+              {/* Controls & Metadata Container */}
+              <View
+                style={[
+                  styles.bodySection,
+                  isLandscape && styles.bodySectionLandscape,
+                ]}
+              >
+                {/* Centered Track Title, Artist & Audio Source Pill */}
+                <View style={styles.titleBlock}>
+                  <Text style={styles.trackTitle} numberOfLines={2}>
                     {decodeHtmlEntities(track.title)}
                   </Text>
-                  <TouchableOpacity onPress={handleArtistPress}>
-                    <Text
-                      style={[
-                        styles.trackArtist,
-                        isLandscape && styles.trackArtistLandscape,
-                        { color: theme.textSecondary },
-                      ]}
-                      numberOfLines={2}
-                    >
+                  <TouchableOpacity onPress={handleArtistPress} activeOpacity={0.7}>
+                    <Text style={styles.trackArtist} numberOfLines={1}>
                       {decodeHtmlEntities(track.artist)}
                     </Text>
                   </TouchableOpacity>
-                </View>
 
-                {/* Seek bar */}
-                <View style={[styles.progressContainer, isLandscape && styles.progressContainerLandscape]}>
-                  <View style={styles.progressBar}>
-                    <Text style={[styles.timeText, { color: theme.textSecondary }]}>
-                      {formatTime(displayedPosition)}
-                    </Text>
-                    <View style={styles.sliderContainer}>
-                      <Slider
-                        style={styles.slider}
-                        minimumValue={0}
-                        maximumValue={duration}
-                        value={displayedPosition}
-                        onValueChange={handleSliderChange}
-                        onSlidingStart={handleSliderStart}
-                        onSlidingComplete={handleSliderComplete}
-                        minimumTrackTintColor={theme.accent}
-                        maximumTrackTintColor={theme.track}
-                        thumbTintColor={theme.accent}
-                        trackHeight={4}
-                        thumbSize={20}
-                      />
-                    </View>
-                    <Text style={[styles.timeText, { color: theme.textSecondary }]}>
-                      {formatTime(duration)}
-                    </Text>
+                  <View style={styles.sourceBadge}>
+                    <Ionicons
+                      name={isOfflineTrack ? 'checkmark-circle' : 'radio'}
+                      size={11}
+                      color="#A78BFA"
+                    />
+                    <Text style={styles.sourceBadgeText}>{sourceLabel}</Text>
                   </View>
                 </View>
 
-                {/* Playback controls */}
-                <View style={[styles.controls, isLandscape && styles.controlsLandscape]}>
+                {/* NMusic Wavy Scrubber & Tabular Time Row */}
+                <View style={styles.scrubberSection}>
+                  <WavyScrubber
+                    progressPct={progressPct}
+                    isPlaying={isPlaying}
+                    onSeekPct={handleSeekPct}
+                  />
+                  <View style={styles.timeRow}>
+                    <Text style={styles.timeText}>{formatTime(position)}</Text>
+                    <Text style={styles.timeText}>-{formatTime(remainingMillis)}</Text>
+                  </View>
+                </View>
+
+                {/* 5-Button NMusic Luminous Transport Controls */}
+                <View style={styles.transportRow}>
                   <TouchableOpacity
                     onPress={handleShufflePress}
+                    activeOpacity={0.8}
                     style={[
-                      styles.controlButton,
-                      isLandscape && styles.controlButtonLandscape,
-                      { backgroundColor: theme.glass },
+                      styles.secondaryControlBtn,
+                      musicQueue?.isShuffled && styles.secondaryControlBtnActive,
                     ]}
                   >
                     <Ionicons
                       name="shuffle"
-                      size={isLandscape ? 22 : 22}
-                      color={musicQueue?.isShuffled ? theme.accent : theme.icon}
+                      size={18}
+                      color={musicQueue?.isShuffled ? '#DDD6FE' : '#9CA3AF'}
                     />
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     onPress={handlePrevious}
-                    style={[
-                      styles.controlButton,
-                      isLandscape && styles.controlButtonLandscape,
-                      { backgroundColor: theme.glass },
-                    ]}
+                    activeOpacity={0.8}
+                    style={styles.skipControlBtn}
                   >
-                    <Ionicons name="play-skip-back" size={isLandscape ? 26 : 28} color={theme.icon} />
+                    <Ionicons name="play-skip-back" size={22} color="#F4F4F6" />
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     onPress={handlePlayPause}
+                    activeOpacity={0.85}
                     style={[
-                      styles.playButton,
-                      isLandscape && styles.playButtonLandscape,
-                      { backgroundColor: theme.accent },
+                      styles.luminousPlayBtn,
+                      { borderRadius: isPlaying ? 22 : 33 },
                     ]}
                   >
-                    <Ionicons name={isPlaying ? 'pause' : 'play'} size={isLandscape ? 30 : 32} color="#fff" />
+                    <Ionicons
+                      name={isPlaying ? 'pause' : 'play'}
+                      size={28}
+                      color="#FFFFFF"
+                      style={!isPlaying ? { marginLeft: 3 } : undefined}
+                    />
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     onPress={handleNext}
-                    style={[
-                      styles.controlButton,
-                      isLandscape && styles.controlButtonLandscape,
-                      { backgroundColor: theme.glass },
-                    ]}
+                    activeOpacity={0.8}
+                    style={styles.skipControlBtn}
                   >
-                    <Ionicons name="play-skip-forward" size={isLandscape ? 26 : 28} color={theme.icon} />
+                    <Ionicons name="play-skip-forward" size={22} color="#F4F4F6" />
                   </TouchableOpacity>
 
-                  <Animated.View style={{ transform: [{ scale: likeScaleAnim }] }}>
-                    <TouchableOpacity
-                      onPress={handleLike}
-                      style={[
-                        styles.controlButton,
-                        isLandscape && styles.controlButtonLandscape,
-                        { backgroundColor: theme.glass },
-                      ]}
-                    >
-                      <Ionicons
-                        name={isLiked(track.id) ? 'heart' : 'heart-outline'}
-                        size={isLandscape ? 22 : 24}
-                        color={isLiked(track.id) ? theme.accent : theme.icon}
-                      />
-                    </TouchableOpacity>
-                  </Animated.View>
-                </View>
-
-                {/* --- FIX 2: Bottom buttons — always evenly spaced row, no overflow --- */}
-                <View style={[
-                  styles.bottomControls,
-                  isLandscape ? styles.bottomControlsLandscape : styles.bottomControlsPortrait,
-                ]}>
                   <TouchableOpacity
                     onPress={handleRepeatToggle}
-                    style={styles.miniButtonWithText}
+                    activeOpacity={0.8}
+                    style={[
+                      styles.secondaryControlBtn,
+                      repeatMode !== RepeatMode.Off && styles.secondaryControlBtnActive,
+                    ]}
                   >
-                    <View>
-                      <Ionicons
-                        name={getRepeatIcon()}
-                        size={24}
-                        color={repeatMode !== RepeatMode.Off ? theme.accent : theme.textSecondary}
-                      />
-                      {repeatMode === RepeatMode.Track && (
-                        <View style={styles.repeatBadgeMini}>
-                          <Text style={styles.repeatBadgeMiniText}>1</Text>
-                        </View>
-                      )}
-                      {repeatMode === RepeatMode.Queue && (
-                        <View style={styles.repeatBadgeMini}>
-                          <Text style={styles.repeatBadgeMiniText}>∞</Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={[styles.miniButtonText, { color: theme.textSecondary }]}>
-                      {t('components.repeat') || 'Repeat'}
+                    <Ionicons
+                      name="repeat"
+                      size={18}
+                      color={repeatMode !== RepeatMode.Off ? '#DDD6FE' : '#9CA3AF'}
+                    />
+                    {repeatMode === RepeatMode.Track && (
+                      <View style={styles.repeatBadge}>
+                        <Text style={styles.repeatBadgeText}>1</Text>
+                      </View>
+                    )}
+                    {repeatMode === RepeatMode.Queue && (
+                      <View style={styles.repeatBadge}>
+                        <Text style={styles.repeatBadgeText}>∞</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                </View>
+
+                {/* NMusic Segmented Pill Tabs (Antrean | Lirik) */}
+                <View style={styles.segmentedPillContainer}>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setActiveSubtab('queue');
+                    }}
+                    style={[
+                      styles.segmentedTabBtn,
+                      activeSubtab === 'queue' && styles.segmentedTabBtnActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentedTabText,
+                        activeSubtab === 'queue' && styles.segmentedTabTextActive,
+                      ]}
+                    >
+                      Antrean ({queueTracks.length})
                     </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    onPress={openPlaylistModal}
-                    style={styles.miniButtonWithText}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setActiveSubtab('lyrics');
+                    }}
+                    style={[
+                      styles.segmentedTabBtn,
+                      activeSubtab === 'lyrics' && styles.segmentedTabBtnActive,
+                    ]}
                   >
-                    <Ionicons name="add-circle" size={24} color={theme.textSecondary} />
-                    <Text style={[styles.miniButtonText, { color: theme.textSecondary }]}>
-                      {t('components.add') || 'Add'}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <DownloadButton
-                    track={track}
-                    style={styles.miniButtonWithText}
-                    iconColor={theme.textSecondary}
-                    accentColor={theme.accent}
-                    showNotification={showToast}
-                    iconSize={24}
-                    showText={true}
-                    textColor={theme.textSecondary}
-                  />
-
-                  <TouchableOpacity
-                    onPress={handleQueueToggle}
-                    style={styles.miniButtonWithText}
-                  >
-                    <Ionicons name="list" size={24} color={theme.textSecondary} />
-                    <Text style={[styles.miniButtonText, { color: theme.textSecondary }]}>
-                      {t('components.queue') || 'Queue'}
+                    <Text
+                      style={[
+                        styles.segmentedTabText,
+                        activeSubtab === 'lyrics' && styles.segmentedTabTextActive,
+                      ]}
+                    >
+                      Lirik
                     </Text>
                   </TouchableOpacity>
                 </View>
+
+                {/* Tab Content Card */}
+                {activeSubtab === 'queue' ? (
+                  <View style={styles.glassCard}>
+                    <View style={styles.cardHeaderRow}>
+                      <Text style={styles.cardHeaderTitle}>Berikutnya</Text>
+                      {onQueueToggle && (
+                        <TouchableOpacity
+                          onPress={() => {
+                            onClose();
+                            onQueueToggle();
+                          }}
+                        >
+                          <Text style={styles.cardHeaderLink}>Kelola Antrean</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    {queueTracks.slice(0, 12).map((qTrack, idx) => {
+                      const isCurrent = idx === currentQueueIndex;
+                      const qThumb =
+                        (qTrack as any).offlineThumbUri ||
+                        MusicAPI.getOptimalImage(qTrack.images);
+                      return (
+                        <TouchableOpacity
+                          key={`${qTrack.id}-${idx}`}
+                          activeOpacity={0.8}
+                          onPress={() => {
+                            Haptics.selectionAsync().catch(() => {});
+                            if (musicQueue?.setCurrentIndex) {
+                              musicQueue.setCurrentIndex(idx);
+                              onPlayingChange(true);
+                            }
+                          }}
+                          style={[
+                            styles.queueRow,
+                            isCurrent && styles.queueRowActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.queueIndex,
+                              isCurrent && { color: '#DDD6FE', fontWeight: '800' },
+                            ]}
+                          >
+                            {isCurrent ? '▶' : idx + 1}
+                          </Text>
+                          <Image
+                            source={{ uri: qThumb }}
+                            style={styles.queueThumb}
+                            contentFit="cover"
+                          />
+                          <View style={styles.queueMeta}>
+                            <Text
+                              style={[
+                                styles.queueTitle,
+                                isCurrent && { color: '#DDD6FE' },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {decodeHtmlEntities(qTrack.title)}
+                            </Text>
+                            <Text style={styles.queueArtist} numberOfLines={1}>
+                              {decodeHtmlEntities(qTrack.artist)}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View style={styles.glassCard}>
+                    {lyricsLoading ? (
+                      <Text style={styles.emptyLyricText}>Memuat lirik...</Text>
+                    ) : syncedLyrics.length > 0 ? (
+                      <View style={styles.lyricsList}>
+                        {syncedLyrics.map((line, idx) => {
+                          const isLineActive = idx === activeLyricIndex;
+                          return (
+                            <TouchableOpacity
+                              key={`${line.timeSec}-${idx}`}
+                              activeOpacity={0.75}
+                              onPress={() => onSeek(line.timeSec * 1000)}
+                            >
+                              <Text
+                                style={[
+                                  styles.lyricLine,
+                                  isLineActive && styles.lyricLineActive,
+                                ]}
+                              >
+                                {line.text}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    ) : plainLyrics ? (
+                      <Text style={styles.plainLyricText}>{plainLyrics}</Text>
+                    ) : (
+                      <Text style={styles.emptyLyricText}>
+                        Lirik tidak tersedia untuk lagu ini.
+                      </Text>
+                    )}
+                  </View>
+                )}
               </View>
-            </View>
+            </ScrollView>
           </Animated.View>
 
           {PlaylistModal}
@@ -846,257 +902,443 @@ export function FullScreenPlayer({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  backgroundContainer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  backgroundImage: { width: '100%', height: '100%' },
-  blurOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  gradient: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  mainContent: { flex: 1 },
-
-  header: {
+  root: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  container: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  ambientContainer: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  ambientImage: {
+    width: '100%',
+    height: '65%',
+    opacity: 0.45,
+  },
+  mainContent: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 42,
+  },
+  scrollContentLandscape: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    gap: 20,
+  },
+  heroWrapper: {
+    width: '100%',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  heroWrapperLandscape: {
+    width: '42%',
+    borderRadius: 24,
+  },
+  heroImage: {
+    width: '100%',
+    height: '100%',
+  },
+  heroTopScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 110,
+  },
+  heroBottomFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 145,
+  },
+  dragHandleTouch: {
+    position: 'absolute',
+    top: 8,
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 8,
+    zIndex: 20,
+  },
+  dragHandleBar: {
+    width: 42,
+    height: 4.5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.45)',
+  },
+  floatingHeaderRow: {
+    position: 'absolute',
+    top: 26,
+    left: 16,
+    right: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 10,
-    zIndex: 2,
+    zIndex: 15,
   },
-  headerButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  glassCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(18, 18, 28, 0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
   },
-  headerButtonSpacer: { width: 40, height: 40 },
-  headerTitle: { fontSize: 16, fontWeight: '600', letterSpacing: 0.5 },
-
-  contentPortrait: {
-    flex: 1,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    paddingTop: 20,
-    zIndex: 1,
-  },
- 
-  contentLandscape: {
-    flex: 1,
+  glassActionPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 8,
-    gap: 20,
-    zIndex: 1,
-  },
- 
-  content: { flex: 1, zIndex: 1 },
-
-  albumArtContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 24,
-    width: '100%',
-  },
-
-  albumArtShadowRing: {
-    position: 'absolute',
-    top: -4,
-    left: -4,
-    right: -4,
-    bottom: -4,
-    borderRadius: 999,
-    backgroundColor: 'transparent',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    elevation: 15,
-    zIndex: -1,
-  },
-  albumArtGlass: {
     borderRadius: 999,
     overflow: 'hidden',
-    flex: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    gap: 2,
+    backgroundColor: 'rgba(18, 18, 28, 0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
   },
-  albumArt: { width: '100%', height: '100%', borderRadius: 999 },
-
-  rightPanel: {
-    width: '100%',
-    maxWidth: 500,
-    alignSelf: 'center',
-  },
-  rightPanelLandscape: {
-    flex: 1,
-    justifyContent: 'center',
-    maxWidth: undefined,
-  },
-
-  trackInfo: {
+  pillIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
-    marginBottom: 20,
-    paddingHorizontal: 12,
-    width: '100%',
+    justifyContent: 'center',
   },
-  trackInfoLandscape: {
-    marginBottom: 10,
-    paddingHorizontal: 4,
+  bodySection: {
+    paddingHorizontal: 20,
+    marginTop: -24,
+  },
+  bodySectionLandscape: {
+    flex: 1,
+    marginTop: 0,
+    paddingHorizontal: 0,
+  },
+  titleBlock: {
+    alignItems: 'center',
+    marginBottom: 14,
   },
   trackTitle: {
-    fontSize: 22,
+    color: '#F4F4F6',
+    fontSize: 21,
     fontWeight: '800',
     textAlign: 'center',
-    marginBottom: 6,
     letterSpacing: -0.3,
-    lineHeight: 30,
-    minHeight: 30,
   },
-  trackTitleLandscape: { fontSize: 18, lineHeight: 24, minHeight: 24 },
   trackArtist: {
-    fontSize: 16,
+    color: '#9CA3AF',
+    fontSize: 14.5,
+    fontWeight: '500',
     textAlign: 'center',
-    opacity: 0.8,
-    lineHeight: 22,
-    minHeight: 22,
+    marginTop: 4,
   },
-  trackArtistLandscape: { fontSize: 14, lineHeight: 18, minHeight: 18 },
-
-  progressContainer: { marginBottom: 20, width: '100%', paddingHorizontal: 8 },
-  progressContainerLandscape: { marginBottom: 10, paddingHorizontal: 4 },
-  progressBar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  timeText: { fontSize: 12, width: 38, textAlign: 'center', fontWeight: '500' },
-  sliderContainer: { flex: 1 },
-  slider: { width: '100%', height: 40 },
-
-  controls: {
+  sourceBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-    gap: 12,
+    gap: 5,
+    marginTop: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+    backgroundColor: 'rgba(139, 92, 246, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.32)',
   },
-  controlsLandscape: { marginBottom: 8, gap: 10 },
-  controlButton: {
+  sourceBadgeText: {
+    color: '#DDD6FE',
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  scrubberSection: {
+    marginBottom: 14,
+  },
+  timeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
+  timeText: {
+    color: '#9CA3AF',
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  transportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 6,
+    marginBottom: 22,
+  },
+  secondaryControlBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    position: 'relative',
+  },
+  secondaryControlBtnActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.26)',
+    borderColor: 'rgba(167, 139, 250, 0.42)',
+  },
+  skipControlBtn: {
     width: 48,
     height: 48,
     borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
   },
-  controlButtonLandscape: { width: 40, height: 40, borderRadius: 20 },
-  playButton: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+  luminousPlayBtn: {
+    width: 66,
+    height: 66,
+    backgroundColor: '#8B5CF6',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#1DB954',
+    shadowColor: '#8B5CF6',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    elevation: 8,
+    shadowOpacity: 0.55,
+    shadowRadius: 16,
+    elevation: 10,
   },
-  playButtonLandscape: { width: 58, height: 58, borderRadius: 29 },
-
-  bottomControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-evenly',
-    width: '100%',
-  },
-  bottomControlsPortrait: {
-    paddingHorizontal: 4,
-    paddingBottom: 12,
-    marginTop: 4,
-  },
-  bottomControlsLandscape: {
-    paddingHorizontal: 4,
-    paddingBottom: 4,
-    marginTop: 4,
-  },
-
-  miniButtonWithText: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    minWidth: 56,
-  },
-  miniButtonText: { fontSize: 10, marginTop: 4, fontWeight: '500' },
-
-  repeatBadgeMini: {
+  repeatBadge: {
     position: 'absolute',
     top: -2,
-    right: -6,
-    backgroundColor: '#1DB954',
-    borderRadius: 6,
-    minWidth: 14,
-    height: 14,
+    right: -2,
+    backgroundColor: '#8B5CF6',
+    borderRadius: 7,
+    minWidth: 15,
+    height: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 2,
+    paddingHorizontal: 3,
   },
-  repeatBadgeMiniText: { color: '#fff', fontSize: 8, fontWeight: 'bold' },
-
-  modalOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  modalBox: {
-    borderRadius: 28,
-    padding: 24,
-    width: '80%',
+  repeatBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  segmentedPillContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#111118',
+    borderRadius: 999,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+    marginBottom: 14,
+  },
+  segmentedTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 999,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedTabBtnActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.35)',
+  },
+  segmentedTabText: {
+    color: '#9CA3AF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  segmentedTabTextActive: {
+    color: '#DDD6FE',
+  },
+  glassCard: {
+    backgroundColor: '#12121A',
+    borderRadius: 22,
+    padding: 14,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
   },
-  modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 20 },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    paddingHorizontal: 4,
+  },
+  cardHeaderTitle: {
+    color: '#F4F4F6',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  cardHeaderLink: {
+    color: '#A78BFA',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  queueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    gap: 10,
+  },
+  queueRowActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.22)',
+  },
+  queueIndex: {
+    width: 18,
+    textAlign: 'center',
+    color: '#6B7280',
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  queueThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#1F1F2E',
+  },
+  queueMeta: {
+    flex: 1,
+    minWidth: 0,
+  },
+  queueTitle: {
+    color: '#F4F4F6',
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  queueArtist: {
+    color: '#9CA3AF',
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  lyricsList: {
+    gap: 12,
+    paddingVertical: 4,
+  },
+  lyricLine: {
+    color: 'rgba(244, 244, 246, 0.42)',
+    fontSize: 15,
+    fontWeight: '600',
+    lineHeight: 22,
+  },
+  lyricLineActive: {
+    color: '#DDD6FE',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  plainLyricText: {
+    color: '#E5E7EB',
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  emptyLyricText: {
+    color: '#9CA3AF',
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 20,
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBox: {
+    borderRadius: 26,
+    padding: 22,
+    width: '84%',
+    alignItems: 'center',
+    backgroundColor: '#14141E',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  modalTitle: {
+    color: '#F4F4F6',
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 16,
+  },
   modalItem: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
-    borderRadius: 16,
+    borderRadius: 14,
     width: '100%',
     marginBottom: 8,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  modalItemText: {
+    color: '#F4F4F6',
+    marginLeft: 12,
+    fontSize: 14,
+    fontWeight: '600',
   },
   modalButton: {
-    marginTop: 18,
+    marginTop: 14,
     paddingVertical: 12,
     paddingHorizontal: 32,
-    borderRadius: 40,
+    borderRadius: 999,
     alignItems: 'center',
   },
-  modalButtonDisabled: { opacity: 0.5 },
-  modalCancel: { marginTop: 12 },
-  modalCancelText: { fontSize: 15 },
+  modalButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  modalCancel: {
+    marginTop: 12,
+  },
+  modalCancelText: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  modalSuccessText: {
+    color: '#A78BFA',
+    marginTop: 10,
+    fontSize: 13,
+    fontWeight: '600',
+  },
   emptyPlaylistContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 40,
-    paddingHorizontal: 20,
+    paddingVertical: 28,
+    paddingHorizontal: 16,
   },
   emptyPlaylistText: {
-    fontSize: 14,
+    color: '#9CA3AF',
+    fontSize: 13.5,
     textAlign: 'center',
-    marginTop: 12,
+    marginTop: 10,
     lineHeight: 20,
   },
   toastContainer: {
     position: 'absolute',
-    top: 10,
-    left: 24,
-    right: 24,
-    borderRadius: 18,
+    top: 56,
+    left: 20,
+    right: 20,
+    borderRadius: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 16,
-    paddingHorizontal: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     zIndex: 1000,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 8,
-    marginHorizontal: 24,
   },
-  toastIcon: { marginRight: 10 },
-  toastText: { color: '#fff', fontSize: 14, fontWeight: '500', flex: 1 },
+  toastText: {
+    color: '#fff',
+    fontSize: 13.5,
+    fontWeight: '600',
+    flex: 1,
+  },
 });
