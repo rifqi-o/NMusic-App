@@ -54,7 +54,7 @@ jobs:
         run: npm install
 
       - name: Ensure react-native-svg is installed
-        run: npx expo install react-native-svg
+        run: npm install react-native-svg@15.11.2 --legacy-peer-deps
 
       - name: Create eas.json from secret
         run: |
